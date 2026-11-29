@@ -100,6 +100,7 @@ echo "== 7. Caddy =="
 cat > /etc/caddy/Caddyfile <<'EOF'
 # 手で置く。変えない（設定はリリースの中の site.caddy にある）
 import /srv/serversystem/current/deploy/caddy/site.caddy
+import /etc/caddy/sites.d/*.caddy
 EOF
 install -d -m 0755 /etc/systemd/system/caddy.service.d
 cat > /etc/systemd/system/caddy.service.d/override.conf <<EOF
@@ -144,6 +145,7 @@ if [ ! -f /srv/serversystem/current/deploy/caddy/site.caddy ]; then
   cat > /etc/caddy/Caddyfile <<'EOF'
 # 手で置く。変えない（設定はリリースの中の site.caddy にある）
 import /srv/serversystem/current/deploy/caddy/site.caddy
+import /etc/caddy/sites.d/*.caddy
 EOF
 else
   systemctl restart caddy
