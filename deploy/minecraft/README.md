@@ -6,7 +6,7 @@ Minecraft のサーバーは「1 台のインスタンスを止めたり起動�
 - サイト（VPS の Rust）は `StartInstances` / `StopInstances` をするだけ（`server/src/services/game_servers.rs`）。新しく作ったり、終了したりはしない。
 - サーバー本体・Java・設定・ワールドは EBS（gp3）に置いたまま。停止中も残る。毎回のインストールと S3 からの復元はしない。
 - 無人が 15 分続いたら、サーバー自身が `save-all` → Minecraft を止める →（週 1 回）S3 にバックアップ → OS を止める。インスタンスは**停止**になる。
-- スポットに空きが無くて起動できないときは、データの EBS を待機用のオンデマンドへ付け替えて起動する（任意）。
+- スポットに空きが無くて起動できないときは、サイトに「しばらくしてからもう一度」と出す（旧方式と同じ）。オンデマンドには切り替えない（待機用のインスタンスの維持費をかけないため）。
 - 停止すると公開 IP が変わるので、起動のたびに Route 53 の A レコードを書き換える（Elastic IP は停止中も課金されるので使わない）。
 
 ## 構成
@@ -15,17 +15,15 @@ Minecraft のサーバーは「1 台のインスタンスを止めたり起動�
 |---|---|---|
 | スポットのインスタンス | m7g.large（arm64）、Amazon Linux 2023、永続（persistent）スポット、中断時 **stop**、OS からの shutdown も **stop** | `Name=minecraft-arm`、`ServerSystem=minecraft` |
 | ルートの EBS（スポット） | gp3 8 GiB。OS・Java（Corretto 21 arm64）・スクリプト・systemd | `Name=minecraft-arm` |
-| データの EBS | gp3 12 GiB、xfs、ラベル `mcdata`、`/srv/minecraft` にマウント。サーバー本体・設定・ワールド。**DeleteOnTermination=false** | `Name=minecraft-arm-data`、`ServerSystem=minecraft` |
-| 待機用のオンデマンド（任意） | m7g.large、同じサブネット（EBS は AZ をまたげない）、ルートの EBS gp3 8 GiB だけ。ふだんは停止 | `Name=minecraft-arm-ondemand`、`ServerSystem=minecraft` |
+| データの EBS | gp3 12 GiB、xfs、ラベル `mcdata`、`/srv/minecraft` にマウント。サーバー本体・設定・ワールド。**DeleteOnTermination=false** | `Name=minecraft-arm-data` |
 
-ルートとデータを分けているのは、スポットに空きが無いときにデータの EBS だけを付け替えられるようにするため。待機用のオンデマンドを作らなくても、この分け方のままでよい（あとから足せる）。
+ルートとデータを分けても、合計 20 GiB で料金は 1 本のときと同じ。分けておくと、OS を作り直したりインスタンスを作り直したりするときに、ワールドの EBS を付け替えるだけで済む（スポットに空きが無いときにオンデマンドへ付け替える仕組みを、あとから足すこともできる）。
 
 **止めている間にかかるお金**（東京の gp3 はおよそ $0.096/GiB・月）:
 
-| 構成 | EBS | 月額のめやす |
-|---|---|---|
-| スポットだけ | 8 + 12 = 20 GiB | 約 $1.9 |
-| 待機用のオンデマンドも置く | 20 + 8 = 28 GiB | 約 $2.7 |
+| EBS | 月額のめやす |
+|---|---|
+| 8 + 12 = 20 GiB | 約 $1.9 |
 
 ほかに、動かしている間のインスタンス代と、公開 IPv4 の料金（動いている間だけ）、S3 のバックアップ数世代分。
 
@@ -143,14 +141,14 @@ aws ec2 run-instances \
   --query 'Instances[0].InstanceId' --output text
 ```
 
-出てきた ID を `SPOT` に入れ、データの EBS にだけ `ServerSystem=minecraft` を付ける（ルートの EBS には付けない。サイトが付け外しできるのはこのタグのものだけ）:
+出てきた ID を `SPOT` に入れ、データの EBS に名前を付ける:
 
 ```bash
 SPOT=i-...
 VOL=$(aws ec2 describe-instances --instance-ids "$SPOT" \
   --query "Reservations[0].Instances[0].BlockDeviceMappings[?DeviceName=='/dev/sdf'].Ebs.VolumeId" --output text)
 echo "$VOL"
-aws ec2 create-tags --resources "$VOL" --tags Key=Name,Value=minecraft-arm-data Key=ServerSystem,Value=minecraft
+aws ec2 create-tags --resources "$VOL" --tags Key=Name,Value=minecraft-arm-data
 ```
 
 ワールドが大きいとき（S3 のバックアップを展開して 8 GiB を超えそうなとき）は、`/dev/sdf` の `VolumeSize` を増やす（あとからでも `modify-volume` と `xfs_growfs` で増やせる。減らせない）。
@@ -226,42 +224,7 @@ aws ec2 describe-tags --filters "Name=resource-id,Values=$(curl -s -H "X-aws-ec2
 
 6 まで終わったら、`no-autostop` は消したままにする。
 
-### 6. （任意）待機用のオンデマンドを作る
-
-スポットと**同じサブネット**に、ルートの EBS だけのオンデマンドを作る。
-
-```bash
-aws ec2 run-instances \
-  --image-id "$AMI" --instance-type m7g.large \
-  --subnet-id "$SUBNET" --security-group-ids "$SG" \
-  --iam-instance-profile Name=minecraft-arm-instance \
-  --metadata-options HttpTokens=required,HttpEndpoint=enabled \
-  --instance-initiated-shutdown-behavior stop \
-  --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"VolumeSize":8,"VolumeType":"gp3","DeleteOnTermination":true}}]' \
-  --tag-specifications \
-    'ResourceType=instance,Tags=[{Key=Name,Value=minecraft-arm-ondemand},{Key=ServerSystem,Value=minecraft},{Key=GameStatus,Value=Booting}]' \
-    'ResourceType=volume,Tags=[{Key=Name,Value=minecraft-arm-ondemand}]' \
-  --query 'Instances[0].InstanceId' --output text
-```
-
-中に入って `sudo bash /tmp/repo/deploy/minecraft/setup.sh`（`--format` は付けない）→ `/etc/minecraft/env` をスポットと同じに書く → `sudo rm /etc/minecraft/no-autostop` → `sudo poweroff`。
-データの EBS が付いていない間は Minecraft は立ち上がらず、15 分で自分で止まる。
-
-付け替えの確認（両方止まっているときに）:
-
-```bash
-OD=i-...
-aws ec2 detach-volume --volume-id "$VOL" && aws ec2 wait volume-available --volume-ids "$VOL"
-aws ec2 attach-volume --volume-id "$VOL" --instance-id "$OD" --device /dev/sdf && aws ec2 wait volume-in-use --volume-ids "$VOL"
-aws ec2 start-instances --instance-ids "$OD"     # 入ってワールドが同じか見る → 止める
-aws ec2 stop-instances --instance-ids "$OD" && aws ec2 wait instance-stopped --instance-ids "$OD"
-aws ec2 detach-volume --volume-id "$VOL" && aws ec2 wait volume-available --volume-ids "$VOL"
-aws ec2 attach-volume --volume-id "$VOL" --instance-id "$SPOT" --device /dev/sdf   # スポットに戻す
-```
-
-（戻し忘れても、サイトの起動ボタンが次にスポットへ戻す。）
-
-### 7. 切り替え
+### 6. 切り替え
 
 だれも遊んでいないときにやる。
 
@@ -272,9 +235,6 @@ aws ec2 attach-volume --volume-id "$VOL" --instance-id "$SPOT" --device /dev/sdf
 3. VPS の `/etc/serversystem/env` に足す（`EC2_LT_MINECRAFT` の行は残しても読まれない）:
    ```
    EC2_INSTANCE_MINECRAFT=<SPOT>
-   # 手順 6 をしたときだけ
-   EC2_INSTANCE_MINECRAFT_ONDEMAND=<OD>
-   EBS_VOLUME_MINECRAFT_DATA=<VOL>
    ```
 4. この変更（PR）を main にマージする → GitHub Actions が VPS にデプロイし、サービスを再起動する。
    （env を先に足しておかないと、新しい版は起動時に `EC2_INSTANCE_MINECRAFT` が無いと言って止まる。）
@@ -284,7 +244,7 @@ aws ec2 attach-volume --volume-id "$VOL" --instance-id "$SPOT" --device /dev/sdf
 
 戻すとき: IAM ポリシーを控えた版に戻し、VPS を前のリリースに戻す（GitHub Actions の Deploy を手動で流し、`release` に前のリリースのディレクトリ名を入れる）。新しいインスタンスは止めておけばよい。
 
-### 8. 後片付け（⚠️ すべて削除。新しいほうで数回遊んで問題がなかったあとに）
+### 7. 後片付け（⚠️ すべて削除。新しいほうで数回遊んで問題がなかったあとに）
 
 1 つずつ、対象を確かめてから消す。
 
@@ -338,8 +298,7 @@ sudo systemctl start minecraft
 - **作業中に止まらないようにする**: `sudo touch /etc/minecraft/no-autostop`（終わったら `sudo rm`）。
 - **スポットの中断**: 2 分前の予告で `save-all flush` し、そのあと EC2 が止める（OS のシャットダウンで `stop` も流れる）。
   中断で止まったインスタンスは、空きが戻ると **EC2 が自動で起動し直す**ことがある。そのときも DNS は書き換わり、無人なら 15 分で止まる。
-  中断で止まっている間は自分で起動できない（`IncorrectSpotRequestState`）ので、サイトはオンデマンドへ切り替える（手順 6 をしたとき）。
+  中断で止まっている間は自分で起動できない（`IncorrectSpotRequestState`）ので、サイトは「空きがありません」と出す。空きが戻れば EC2 が起動し直す。
 - **インスタンスタイプを変える**: 止めてから `aws ec2 modify-instance-attribute --instance-id $SPOT --instance-type '{"Value":"m7g.xlarge"}'`（arm64 のタイプだけ。x86 にはできない）。
 - **⚠️ スポットのインスタンスを捨てるとき**: 先にスポットのリクエストをキャンセルする（`aws ec2 describe-instances --instance-ids $SPOT --query 'Reservations[0].Instances[0].SpotInstanceRequestId'` → `aws ec2 cancel-spot-instance-requests`）。
   キャンセルせずに終了すると、永続リクエストが新しいインスタンスを立ててしまう。データの EBS は `DeleteOnTermination=false` なので、終了しても残る（要らなければ別に消す）。
-- **オンデマンドで動いたあと**: 次にサイトで起動するとき、データの EBS は自動でスポットへ戻る。

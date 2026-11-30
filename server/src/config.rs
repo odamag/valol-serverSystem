@@ -53,12 +53,6 @@ pub struct Config {
     pub aws_region: String,
     /// `EC2_INSTANCE_MINECRAFT`（いつも使う永続スポットのインスタンス ID。`i-...`）
     pub ec2_instance_minecraft: String,
-    /// `EC2_INSTANCE_MINECRAFT_ONDEMAND`（スポットに空きが無いときに使う、待機用のオンデマンドの
-    /// インスタンス ID。空ならオンデマンドに切り替えない）
-    pub ec2_instance_minecraft_ondemand: String,
-    /// `EBS_VOLUME_MINECRAFT_DATA`（ワールドなどを置いたデータの EBS の ID。`vol-...`。
-    /// オンデマンドに切り替えるときに付け替える。`EC2_INSTANCE_MINECRAFT_ONDEMAND` と両方書くか両方空）
-    pub ebs_volume_minecraft_data: String,
     /// `MINECRAFT_DNS_NAME`（例 `mc.valolbeta.com`。小文字・末尾の `.` なし。空なら DNS を書き換えない）
     pub minecraft_dns_name: String,
     /// `ROUTE53_HOSTED_ZONE_ID`（先頭の `/hostedzone/` は取り除いてある。空なら DNS を書き換えない）
@@ -128,37 +122,12 @@ impl Config {
         let aws_secret_access_key = r.required("AWS_SECRET_ACCESS_KEY");
         let aws_region = r.required("AWS_REGION");
         let ec2_instance_minecraft = r.required("EC2_INSTANCE_MINECRAFT");
-        let ec2_instance_minecraft_ondemand = r
-            .optional("EC2_INSTANCE_MINECRAFT_ONDEMAND")
-            .unwrap_or_default();
-        let ebs_volume_minecraft_data = r.optional("EBS_VOLUME_MINECRAFT_DATA").unwrap_or_default();
-        if ec2_instance_minecraft_ondemand.is_empty() != ebs_volume_minecraft_data.is_empty() {
-            r.invalid.push(
-                "EC2_INSTANCE_MINECRAFT_ONDEMAND と EBS_VOLUME_MINECRAFT_DATA（両方書くか、両方空にする）"
-                    .to_owned(),
-            );
-        }
-        for (key, value, prefix) in [
-            (
-                "EC2_INSTANCE_MINECRAFT",
-                ec2_instance_minecraft.as_deref().unwrap_or(""),
-                "i-",
-            ),
-            (
-                "EC2_INSTANCE_MINECRAFT_ONDEMAND",
-                &ec2_instance_minecraft_ondemand,
-                "i-",
-            ),
-            (
-                "EBS_VOLUME_MINECRAFT_DATA",
-                &ebs_volume_minecraft_data,
-                "vol-",
-            ),
-        ] {
-            if !value.is_empty() && !value.starts_with(prefix) {
-                r.invalid
-                    .push(format!("{key}（{prefix} で始まる ID を書く）: {value}"));
-            }
+        if let Some(id) = &ec2_instance_minecraft
+            && !id.starts_with("i-")
+        {
+            r.invalid.push(format!(
+                "EC2_INSTANCE_MINECRAFT（i- で始まるインスタンス ID を書く）: {id}"
+            ));
         }
         // DNS の 2 項目は、両方書くか両方空にするか。片方だけだと動かない理由が分かりにくいので止める
         let minecraft_dns_name = r
@@ -243,8 +212,6 @@ impl Config {
             aws_secret_access_key: aws_secret_access_key.expect("検査済み"),
             aws_region: aws_region.expect("検査済み"),
             ec2_instance_minecraft: ec2_instance_minecraft.expect("検査済み"),
-            ec2_instance_minecraft_ondemand,
-            ebs_volume_minecraft_data,
             minecraft_dns_name,
             route53_hosted_zone_id,
             riot_api_key: riot_api_key.expect("検査済み"),
@@ -276,8 +243,6 @@ impl Config {
             aws_secret_access_key: "test-secret".to_owned(),
             aws_region: "ap-northeast-1".to_owned(),
             ec2_instance_minecraft: "i-spot".to_owned(),
-            ec2_instance_minecraft_ondemand: String::new(),
-            ebs_volume_minecraft_data: String::new(),
             minecraft_dns_name: String::new(),
             route53_hosted_zone_id: String::new(),
             riot_api_key: "RGAPI-test".to_owned(),
@@ -314,11 +279,6 @@ impl fmt::Debug for Config {
             .field("aws_secret_access_key", &HIDDEN)
             .field("aws_region", &self.aws_region)
             .field("ec2_instance_minecraft", &self.ec2_instance_minecraft)
-            .field(
-                "ec2_instance_minecraft_ondemand",
-                &self.ec2_instance_minecraft_ondemand,
-            )
-            .field("ebs_volume_minecraft_data", &self.ebs_volume_minecraft_data)
             .field("minecraft_dns_name", &self.minecraft_dns_name)
             .field("route53_hosted_zone_id", &self.route53_hosted_zone_id)
             .field("riot_api_key", &HIDDEN)
@@ -515,33 +475,6 @@ mod tests {
             let err = load(&env).unwrap_err().to_string();
             assert!(err.contains("ROUTE53_HOSTED_ZONE_ID"), "{err}");
         }
-    }
-
-    #[test]
-    fn on_demand_fallback_is_off_when_both_empty() {
-        let c = load(&full_env()).unwrap();
-        assert_eq!(c.ec2_instance_minecraft, "i-1");
-        assert_eq!(c.ec2_instance_minecraft_ondemand, "");
-        assert_eq!(c.ebs_volume_minecraft_data, "");
-    }
-
-    #[test]
-    fn on_demand_fallback_needs_both_settings() {
-        for key in [
-            "EC2_INSTANCE_MINECRAFT_ONDEMAND",
-            "EBS_VOLUME_MINECRAFT_DATA",
-        ] {
-            let mut env = full_env();
-            env.insert(key, "i-2");
-            let err = load(&env).unwrap_err().to_string();
-            assert!(err.contains("EBS_VOLUME_MINECRAFT_DATA"), "{err}");
-        }
-        let mut env = full_env();
-        env.insert("EC2_INSTANCE_MINECRAFT_ONDEMAND", "i-2");
-        env.insert("EBS_VOLUME_MINECRAFT_DATA", "vol-3");
-        let c = load(&env).unwrap();
-        assert_eq!(c.ec2_instance_minecraft_ondemand, "i-2");
-        assert_eq!(c.ebs_volume_minecraft_data, "vol-3");
     }
 
     #[test]

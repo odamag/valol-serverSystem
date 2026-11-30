@@ -1,7 +1,6 @@
 //! ゲームサーバー API の結合テスト（設計書 12 §3.4）。EC2 は偽物に差し替える。
 //!
-//! Minecraft は「永続スポットの停止/起動」。スポットに空きが無いときは、データの EBS を
-//! 待機用のオンデマンドへ付け替えて起動する（設定したときだけ）。
+//! Minecraft は「永続スポットの停止/起動」。スポットに空きが無いときは起動せず、待ってもらう。
 
 mod common;
 
@@ -19,20 +18,17 @@ use common::{body_json, json_request, site_pass_cookie, test_state, test_state_w
 use serversystem::AppState;
 use serversystem::build_app;
 use serversystem::clock::FixedClock;
-use serversystem::config::Config;
 use serversystem::services::game_servers::{
     DnsUpdater, GameServerBackend, GameServerService, InstanceInfo, StartError,
 };
 
 const SPOT: &str = "i-spot";
-const OD: &str = "i-od";
-const VOL: &str = "vol-data";
 
 struct Fake {
-    /// describe が返すインスタンス（聞かれた ID のものだけ返す）
-    instances: Mutex<Vec<InstanceInfo>>,
+    /// describe が返すインスタンス（聞かれた ID と同じときだけ返す）
+    instance: Mutex<Option<InstanceInfo>>,
     describe_calls: AtomicUsize,
-    described_ids: Mutex<Vec<Vec<String>>>,
+    described_ids: Mutex<Vec<String>>,
     tags: Mutex<Vec<(String, String)>>,
     /// 起動に成功したインスタンス
     started: Mutex<Vec<String>>,
@@ -42,15 +38,12 @@ struct Fake {
     /// 起動を、それ以外のエラーで失敗させる
     start_fails: Mutex<bool>,
     fail_describe: Mutex<bool>,
-    /// データの EBS が付いている先
-    volume_at: Mutex<Option<String>>,
-    moves: Mutex<Vec<(Option<String>, String)>>,
 }
 
 impl Default for Fake {
     fn default() -> Self {
         Fake {
-            instances: Mutex::new(vec![inst(SPOT, "stopped", None)]),
+            instance: Mutex::new(Some(spot("stopped", None))),
             describe_calls: AtomicUsize::new(0),
             described_ids: Mutex::new(Vec::new()),
             tags: Mutex::new(Vec::new()),
@@ -59,37 +52,30 @@ impl Default for Fake {
             spot_unavailable: Mutex::new(false),
             start_fails: Mutex::new(false),
             fail_describe: Mutex::new(false),
-            volume_at: Mutex::new(Some(SPOT.to_owned())),
-            moves: Mutex::new(Vec::new()),
         }
     }
 }
 
 impl Fake {
-    /// 同じ ID のものを差し替える（無ければ足す）
     fn put(&self, i: InstanceInfo) {
-        let mut list = self.instances.lock().unwrap();
-        list.retain(|x| x.instance_id != i.instance_id);
-        list.push(i);
+        *self.instance.lock().unwrap() = Some(i);
     }
 }
 
 #[async_trait]
 impl GameServerBackend for Fake {
-    async fn describe(&self, ids: &[String]) -> anyhow::Result<Vec<InstanceInfo>> {
+    async fn describe(&self, id: &str) -> anyhow::Result<Option<InstanceInfo>> {
         self.describe_calls.fetch_add(1, Ordering::SeqCst);
-        self.described_ids.lock().unwrap().push(ids.to_vec());
+        self.described_ids.lock().unwrap().push(id.to_owned());
         if *self.fail_describe.lock().unwrap() {
             anyhow::bail!("AccessDenied: 秘密の AWS エラー文");
         }
         Ok(self
-            .instances
+            .instance
             .lock()
             .unwrap()
-            .iter()
-            .filter(|i| ids.contains(&i.instance_id))
-            .cloned()
-            .collect())
+            .clone()
+            .filter(|i| i.instance_id == id))
     }
     async fn set_game_status(&self, id: &str, value: &str) -> anyhow::Result<()> {
         self.tags
@@ -106,7 +92,7 @@ impl GameServerBackend for Fake {
                 "UnauthorizedOperation: 秘密の AWS エラー文"
             )));
         }
-        if id == SPOT && *self.spot_unavailable.lock().unwrap() {
+        if *self.spot_unavailable.lock().unwrap() {
             return Err(StartError::SpotUnavailable(anyhow::anyhow!(
                 "InsufficientInstanceCapacity"
             )));
@@ -118,47 +104,16 @@ impl GameServerBackend for Fake {
         self.stopped.lock().unwrap().push(id.to_owned());
         Ok(())
     }
-    async fn volume_attached_to(&self, volume_id: &str) -> anyhow::Result<Option<String>> {
-        assert_eq!(volume_id, VOL);
-        Ok(self.volume_at.lock().unwrap().clone())
-    }
-    async fn move_volume(
-        &self,
-        volume_id: &str,
-        from: Option<&str>,
-        to: &str,
-    ) -> anyhow::Result<()> {
-        assert_eq!(volume_id, VOL);
-        assert_eq!(self.volume_at.lock().unwrap().as_deref(), from);
-        self.moves
-            .lock()
-            .unwrap()
-            .push((from.map(str::to_owned), to.to_owned()));
-        *self.volume_at.lock().unwrap() = Some(to.to_owned());
-        Ok(())
-    }
 }
 
-fn inst(id: &str, state: &str, game_status: Option<&str>) -> InstanceInfo {
+/// スポットのインスタンス（`state` の状態）
+fn spot(state: &str, game_status: Option<&str>) -> InstanceInfo {
     InstanceInfo {
-        instance_id: id.to_owned(),
+        instance_id: SPOT.to_owned(),
         state: state.to_owned(),
         public_ip: (state != "stopped").then(|| "203.0.113.5".to_owned()),
         game_status: game_status.map(str::to_owned),
     }
-}
-
-/// スポットのインスタンスを `state` にする
-fn spot(state: &str, game_status: Option<&str>) -> InstanceInfo {
-    inst(SPOT, state, game_status)
-}
-
-async fn setup_with(f: impl FnOnce(&mut Config)) -> (AppState, Arc<FixedClock>, Arc<Fake>, String) {
-    let (mut state, clock) = test_state_with(f).await;
-    let fake = Arc::new(Fake::default());
-    state.game_servers = Arc::new(GameServerService::new(fake.clone(), &state.config));
-    let pass = site_pass_cookie(&state).await;
-    (state, clock, fake, pass)
 }
 
 async fn setup() -> (AppState, Arc<FixedClock>, Arc<Fake>, String) {
@@ -167,17 +122,6 @@ async fn setup() -> (AppState, Arc<FixedClock>, Arc<Fake>, String) {
     state.game_servers = Arc::new(GameServerService::new(fake.clone(), &state.config));
     let pass = site_pass_cookie(&state).await;
     (state, clock, fake, pass)
-}
-
-/// オンデマンドへの切り替えを設定した状態（待機用のオンデマンドは止まっている）
-async fn setup_fallback() -> (AppState, Arc<FixedClock>, Arc<Fake>, String) {
-    let r = setup_with(|c| {
-        c.ec2_instance_minecraft_ondemand = OD.to_owned();
-        c.ebs_volume_minecraft_data = VOL.to_owned();
-    })
-    .await;
-    r.2.put(inst(OD, "stopped", None));
-    r
 }
 
 async fn call(state: &AppState, method: &str, uri: &str, pass: &str) -> (StatusCode, Value) {
@@ -196,10 +140,6 @@ async fn display_state(state: &AppState, pass: &str) -> Value {
 
 const START: &str = "/api/v1/servers/minecraft/start";
 const STOP: &str = "/api/v1/servers/minecraft/stop";
-
-fn strings(v: &[&str]) -> Vec<String> {
-    v.iter().map(|s| s.to_string()).collect()
-}
 
 // ── displayState の表（行ごとに 1 つ） ──
 
@@ -276,7 +216,7 @@ async fn stopped_instance_hides_stale_online_tag() {
 #[tokio::test]
 async fn display_stopped_when_instance_is_missing() {
     let (state, _, fake, pass) = setup().await;
-    fake.instances.lock().unwrap().clear();
+    *fake.instance.lock().unwrap() = None;
     assert_eq!(display_state(&state, &pass).await, json!("stopped"));
 }
 
@@ -297,23 +237,7 @@ async fn status_json_has_same_shape_as_php() {
             "message": ""
         })
     );
-    assert_eq!(
-        fake.described_ids.lock().unwrap().as_slice(),
-        [strings(&[SPOT])]
-    );
-}
-
-#[tokio::test]
-async fn status_shows_on_demand_when_it_is_the_one_running() {
-    let (state, _, fake, pass) = setup_fallback().await;
-    fake.put(inst(OD, "running", Some("Online")));
-    let (_, v) = call(&state, "GET", "/api/v1/servers", &pass).await;
-    assert_eq!(v["servers"]["minecraft"]["instanceId"], json!(OD));
-    assert_eq!(v["servers"]["minecraft"]["displayState"], json!("ready"));
-    assert_eq!(
-        fake.described_ids.lock().unwrap().as_slice(),
-        [strings(&[SPOT, OD])]
-    );
+    assert_eq!(fake.described_ids.lock().unwrap().as_slice(), [SPOT]);
 }
 
 // ── 起動 ──
@@ -333,8 +257,6 @@ async fn start_resets_game_status_then_starts_spot() {
         [(SPOT.to_owned(), "Booting".to_owned())]
     );
     assert_eq!(fake.started.lock().unwrap().as_slice(), [SPOT]);
-    // 切り替えを設定していなければ EBS には触らない
-    assert!(fake.moves.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -354,19 +276,9 @@ async fn start_when_not_stopped_is_conflict_without_start() {
 }
 
 #[tokio::test]
-async fn start_when_on_demand_is_running_is_conflict() {
-    let (state, _, fake, pass) = setup_fallback().await;
-    fake.put(inst(OD, "running", None));
-    let (st, _) = call(&state, "POST", START, &pass).await;
-    assert_eq!(st, StatusCode::CONFLICT);
-    assert!(fake.started.lock().unwrap().is_empty());
-    assert!(fake.moves.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn start_never_creates_an_instance_when_spot_is_missing() {
     let (state, _, fake, pass) = setup().await;
-    fake.instances.lock().unwrap().clear();
+    *fake.instance.lock().unwrap() = None;
     let (st, v) = call(&state, "POST", START, &pass).await;
     assert_eq!(st, StatusCode::BAD_GATEWAY);
     assert!(!v.to_string().contains(SPOT));
@@ -401,7 +313,7 @@ async fn concurrent_starts_start_only_once() {
 }
 
 #[tokio::test]
-async fn spot_unavailable_without_fallback_is_409_and_unlocks() {
+async fn spot_unavailable_is_409_and_unlocks() {
     let (state, _, fake, pass) = setup().await;
     *fake.spot_unavailable.lock().unwrap() = true;
     let (st, v) = call(&state, "POST", START, &pass).await;
@@ -418,69 +330,12 @@ async fn spot_unavailable_without_fallback_is_409_and_unlocks() {
 }
 
 #[tokio::test]
-async fn spot_unavailable_falls_back_to_on_demand_with_the_data_volume() {
-    let (state, _, fake, pass) = setup_fallback().await;
-    *fake.spot_unavailable.lock().unwrap() = true;
-    let (st, v) = call(&state, "POST", START, &pass).await;
-    assert_eq!(st, StatusCode::OK);
-    assert_eq!(
-        v["message"],
-        json!("🚀 スポットに空きが無いため、オンデマンドで起動しました（料金は割高です）")
-    );
-    assert_eq!(
-        fake.moves.lock().unwrap().as_slice(),
-        [(Some(SPOT.to_owned()), OD.to_owned())]
-    );
-    assert_eq!(fake.started.lock().unwrap().as_slice(), [OD]);
-    assert_eq!(
-        fake.tags.lock().unwrap().as_slice(),
-        [
-            (SPOT.to_owned(), "Booting".to_owned()),
-            (OD.to_owned(), "Booting".to_owned())
-        ]
-    );
-}
-
-#[tokio::test]
-async fn next_start_moves_the_data_volume_back_to_spot() {
-    let (state, _, fake, pass) = setup_fallback().await;
-    *fake.volume_at.lock().unwrap() = Some(OD.to_owned());
-    let (st, _) = call(&state, "POST", START, &pass).await;
-    assert_eq!(st, StatusCode::OK);
-    assert_eq!(
-        fake.moves.lock().unwrap().as_slice(),
-        [(Some(OD.to_owned()), SPOT.to_owned())]
-    );
-    assert_eq!(fake.started.lock().unwrap().as_slice(), [SPOT]);
-}
-
-#[tokio::test]
-async fn detached_data_volume_is_attached_to_spot() {
-    let (state, _, fake, pass) = setup_fallback().await;
-    *fake.volume_at.lock().unwrap() = None;
-    assert_eq!(call(&state, "POST", START, &pass).await.0, StatusCode::OK);
-    assert_eq!(
-        fake.moves.lock().unwrap().as_slice(),
-        [(None, SPOT.to_owned())]
-    );
-}
-
-#[tokio::test]
-async fn data_volume_on_spot_is_not_moved() {
-    let (state, _, fake, pass) = setup_fallback().await;
-    assert_eq!(call(&state, "POST", START, &pass).await.0, StatusCode::OK);
-    assert!(fake.moves.lock().unwrap().is_empty());
-    assert_eq!(fake.started.lock().unwrap().as_slice(), [SPOT]);
-}
-
-#[tokio::test]
-async fn other_start_errors_do_not_fall_back() {
-    let (state, _, fake, pass) = setup_fallback().await;
+async fn other_start_errors_are_502_without_aws_text() {
+    let (state, _, fake, pass) = setup().await;
     *fake.start_fails.lock().unwrap() = true;
     let (st, v) = call(&state, "POST", START, &pass).await;
     assert_eq!(st, StatusCode::BAD_GATEWAY);
     assert!(!v.to_string().contains("UnauthorizedOperation"));
-    assert!(fake.moves.lock().unwrap().is_empty());
 }
 
 // ── 停止 ──
@@ -505,14 +360,6 @@ async fn stop_stops_configured_instance_not_client_id() {
         json!({"success": true, "message": "停止リクエストを送信しました"})
     );
     assert_eq!(fake.stopped.lock().unwrap().as_slice(), [SPOT]);
-}
-
-#[tokio::test]
-async fn stop_stops_on_demand_when_it_is_running() {
-    let (state, _, fake, pass) = setup_fallback().await;
-    fake.put(inst(OD, "running", Some("Online")));
-    assert_eq!(call(&state, "POST", STOP, &pass).await.0, StatusCode::OK);
-    assert_eq!(fake.stopped.lock().unwrap().as_slice(), [OD]);
 }
 
 #[tokio::test]

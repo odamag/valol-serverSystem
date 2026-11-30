@@ -4,19 +4,18 @@
 //! （手順は `deploy/minecraft/README.md`）。
 //! - 起動: 既存のインスタンスを `StartInstances` で起動する。新しくは作らない。
 //! - 停止: `StopInstances`（終了はしない。EBS は残る）。
-//! - スポットに空きが無いとき（`InsufficientInstanceCapacity` など）は、データの EBS を
-//!   待機用のオンデマンドのインスタンスへ付け替えて、そちらを起動する（設定したときだけ）。
+//! - スポットに空きが無いとき（`InsufficientInstanceCapacity` など）は起動せず、
+//!   「しばらくしてからもう一度」と返す（オンデマンドには切り替えない。待機用の維持費をかけないため）。
 //!
 //! EC2 は aws-sdk をモックしにくいので `GameServerBackend` の後ろに隠し、
 //! テストでは偽物を差し込む。本物は `Ec2Backend`（`AppState::for_production` で差し込む）。
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use async_trait::async_trait;
 use aws_sdk_ec2::error::{DisplayErrorContext, ProvideErrorMetadata};
-use aws_sdk_ec2::types::{Tag, VolumeAttachmentState, VolumeState};
+use aws_sdk_ec2::types::Tag;
 use aws_sdk_route53::types::{
     Change, ChangeAction, ChangeBatch, ResourceRecord, ResourceRecordSet, RrType,
 };
@@ -36,11 +35,7 @@ const STATUS_ERROR_MESSAGE: &str = "状態取得エラー";
 /// 起動の直前に付け直す `GameStatus` タグの値。止めたあとも前回の `Online` が残っているため。
 pub const GAME_STATUS_BOOTING: &str = "Booting";
 
-/// データの EBS を付けるときのデバイス名。中では Nitro なので nvme に見えるが、
-/// サーバー側はファイルシステムのラベルでマウントするので、名前は何でもよい。
-pub const DATA_VOLUME_DEVICE: &str = "/dev/sdf";
-
-/// これらのエラーコードで起動に失敗したら「スポットで動かせない」とみなし、オンデマンドに切り替える。
+/// これらのエラーコードで起動に失敗したら「いまスポットで動かせない」とみなし、利用者に待ってもらう。
 /// - `InsufficientInstanceCapacity` / `InsufficientCapacity`: その AZ にいま空きが無い
 /// - `IncorrectSpotRequestState`: 中断で止められたあとなど、スポットのリクエストが自分では起動できない状態
 /// - `SpotMaxPriceTooLow`: 上限価格を設定していて、相場がそれを超えた
@@ -76,24 +71,14 @@ pub enum StartError {
 
 #[async_trait]
 pub trait GameServerBackend: Send + Sync {
-    /// インスタンス ID で状態を引く。終了済み（terminated）は返さない。
-    async fn describe(&self, instance_ids: &[String]) -> anyhow::Result<Vec<InstanceInfo>>;
+    /// インスタンス ID で状態を引く。終了済み（terminated）なら `None`。
+    async fn describe(&self, instance_id: &str) -> anyhow::Result<Option<InstanceInfo>>;
     /// `GameStatus` タグを書く。
     async fn set_game_status(&self, instance_id: &str, value: &str) -> anyhow::Result<()>;
     /// 停止中のインスタンスを起動する。
     async fn start(&self, instance_id: &str) -> Result<(), StartError>;
     /// 停止する（終了はしない）。
     async fn stop(&self, instance_id: &str) -> anyhow::Result<()>;
-    /// EBS がどのインスタンスに付いているか（どこにも付いていなければ `None`）。
-    async fn volume_attached_to(&self, volume_id: &str) -> anyhow::Result<Option<String>>;
-    /// EBS を `from` から外し（`None` なら外さない）、`to` に付ける。付け終わるまで待つ。
-    /// どちらのインスタンスも止まっていること（呼ぶ側で確かめる）。
-    async fn move_volume(
-        &self,
-        volume_id: &str,
-        from: Option<&str>,
-        to: &str,
-    ) -> anyhow::Result<()>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -163,10 +148,6 @@ impl DnsUpdater for Route53Updater {
     }
 }
 
-/// EBS の付け外しを待つ間隔と上限
-const VOLUME_POLL_INTERVAL: Duration = Duration::from_secs(2);
-const VOLUME_WAIT_LIMIT: Duration = Duration::from_secs(90);
-
 /// 本物の EC2。認証情報は環境変数（`AWS_ACCESS_KEY_ID` など）から aws-config が読む。
 pub struct Ec2Backend {
     client: aws_sdk_ec2::Client,
@@ -182,53 +163,6 @@ impl Ec2Backend {
             client: aws_sdk_ec2::Client::new(&sdk),
         })
     }
-
-    /// EBS の状態と、付いている先（あれば）と、その付き方
-    async fn volume_state(
-        &self,
-        volume_id: &str,
-    ) -> anyhow::Result<(Option<VolumeState>, Option<(String, VolumeAttachmentState)>)> {
-        let res = self
-            .client
-            .describe_volumes()
-            .volume_ids(volume_id)
-            .send()
-            .await
-            .map_err(describe_error)?;
-        let vol = res
-            .volumes()
-            .first()
-            .ok_or_else(|| anyhow::anyhow!("EBS {volume_id} が見つかりません"))?;
-        let attachment = vol.attachments().first().and_then(|a| {
-            Some((
-                a.instance_id()?.to_owned(),
-                a.state()
-                    .cloned()
-                    .unwrap_or(VolumeAttachmentState::Attaching),
-            ))
-        });
-        Ok((vol.state().cloned(), attachment))
-    }
-
-    /// `done` が true を返すまで待つ。上限を超えたらエラー。
-    async fn wait_volume(
-        &self,
-        volume_id: &str,
-        what: &str,
-        done: impl Fn(&Option<VolumeState>, &Option<(String, VolumeAttachmentState)>) -> bool,
-    ) -> anyhow::Result<()> {
-        let deadline = tokio::time::Instant::now() + VOLUME_WAIT_LIMIT;
-        loop {
-            let (state, attachment) = self.volume_state(volume_id).await?;
-            if done(&state, &attachment) {
-                return Ok(());
-            }
-            if tokio::time::Instant::now() >= deadline {
-                anyhow::bail!("EBS {volume_id} が{what}まで待ちきれませんでした（{state:?}）");
-            }
-            tokio::time::sleep(VOLUME_POLL_INTERVAL).await;
-        }
-    }
 }
 
 fn describe_error(e: impl std::error::Error) -> anyhow::Error {
@@ -237,16 +171,15 @@ fn describe_error(e: impl std::error::Error) -> anyhow::Error {
 
 #[async_trait]
 impl GameServerBackend for Ec2Backend {
-    async fn describe(&self, instance_ids: &[String]) -> anyhow::Result<Vec<InstanceInfo>> {
+    async fn describe(&self, instance_id: &str) -> anyhow::Result<Option<InstanceInfo>> {
         let res = self
             .client
             .describe_instances()
-            .set_instance_ids(Some(instance_ids.to_vec()))
+            .instance_ids(instance_id)
             .send()
             .await
             .map_err(describe_error)?;
 
-        let mut out = Vec::new();
         for inst in res.reservations().iter().flat_map(|r| r.instances()) {
             let state = inst
                 .state()
@@ -262,14 +195,14 @@ impl GameServerBackend for Ec2Backend {
                 .find(|t| t.key() == Some("GameStatus"))
                 .and_then(|t| t.value())
                 .map(str::to_owned);
-            out.push(InstanceInfo {
+            return Ok(Some(InstanceInfo {
                 instance_id: inst.instance_id().unwrap_or_default().to_owned(),
                 state,
                 public_ip: inst.public_ip_address().map(str::to_owned),
                 game_status,
-            });
+            }));
         }
-        Ok(out)
+        Ok(None)
     }
 
     async fn set_game_status(&self, instance_id: &str, value: &str) -> anyhow::Result<()> {
@@ -314,46 +247,6 @@ impl GameServerBackend for Ec2Backend {
             .map_err(describe_error)?;
         Ok(())
     }
-
-    async fn volume_attached_to(&self, volume_id: &str) -> anyhow::Result<Option<String>> {
-        let (_, attachment) = self.volume_state(volume_id).await?;
-        Ok(attachment.map(|(id, _)| id))
-    }
-
-    async fn move_volume(
-        &self,
-        volume_id: &str,
-        from: Option<&str>,
-        to: &str,
-    ) -> anyhow::Result<()> {
-        if let Some(from) = from {
-            self.client
-                .detach_volume()
-                .volume_id(volume_id)
-                .instance_id(from)
-                .send()
-                .await
-                .map_err(describe_error)?;
-            self.wait_volume(volume_id, "外れる", |s, a| {
-                a.is_none() && *s == Some(VolumeState::Available)
-            })
-            .await?;
-        }
-        self.client
-            .attach_volume()
-            .volume_id(volume_id)
-            .instance_id(to)
-            .device(DATA_VOLUME_DEVICE)
-            .send()
-            .await
-            .map_err(describe_error)?;
-        self.wait_volume(
-            volume_id,
-            "付く",
-            |_, a| matches!(a, Some((id, VolumeAttachmentState::Attached)) if id == to),
-        )
-        .await
-    }
 }
 
 /// 【仮】バックエンドを用意していない状態（テストの既定）。どの呼び出しもエラーにする。
@@ -363,7 +256,7 @@ const UNCONFIGURED: &str = "ゲームサーバーのバックエンドが未設�
 
 #[async_trait]
 impl GameServerBackend for UnconfiguredBackend {
-    async fn describe(&self, _ids: &[String]) -> anyhow::Result<Vec<InstanceInfo>> {
+    async fn describe(&self, _id: &str) -> anyhow::Result<Option<InstanceInfo>> {
         anyhow::bail!(UNCONFIGURED)
     }
     async fn set_game_status(&self, _id: &str, _value: &str) -> anyhow::Result<()> {
@@ -375,47 +268,12 @@ impl GameServerBackend for UnconfiguredBackend {
     async fn stop(&self, _id: &str) -> anyhow::Result<()> {
         anyhow::bail!(UNCONFIGURED)
     }
-    async fn volume_attached_to(&self, _volume_id: &str) -> anyhow::Result<Option<String>> {
-        anyhow::bail!(UNCONFIGURED)
-    }
-    async fn move_volume(
-        &self,
-        _volume_id: &str,
-        _from: Option<&str>,
-        _to: &str,
-    ) -> anyhow::Result<()> {
-        anyhow::bail!(UNCONFIGURED)
-    }
-}
-
-/// 1 つのゲームの EC2 の組（設定から作る）
-#[derive(Clone, Debug)]
-struct Instances {
-    /// いつも使う永続スポットのインスタンス
-    spot: String,
-    /// スポットに空きが無いときに使う、待機用のオンデマンドのインスタンスとデータの EBS（設定したときだけ）
-    fallback: Option<Fallback>,
-}
-
-#[derive(Clone, Debug)]
-struct Fallback {
-    on_demand: String,
-    data_volume: String,
-}
-
-impl Instances {
-    fn ids(&self) -> Vec<String> {
-        let mut ids = vec![self.spot.clone()];
-        if let Some(f) = &self.fallback {
-            ids.push(f.on_demand.clone());
-        }
-        ids
-    }
 }
 
 pub struct GameServerService {
     backend: Arc<dyn GameServerBackend>,
-    minecraft: Instances,
+    /// Minecraft の永続スポットのインスタンス ID
+    minecraft_instance: String,
     /// 起動中ロック：ターゲット → 起動を始めた時刻。再起動で消えてよい（起動時に必ず EC2 で状態を確かめる）。
     start_locks: Mutex<HashMap<&'static str, i64>>,
     /// ターゲットごとの「起動・停止を 1 つずつしか通さない」Mutex（同時に 2 回押しても二重に動かないため）
@@ -434,30 +292,11 @@ fn find_def(target: &str) -> Option<&'static ServerDef> {
     SERVERS.iter().find(|d| d.key == target)
 }
 
-/// 画面に出す 1 台を選ぶ。止まっていないものがあればそれ、無ければスポットのほう。
-fn pick_active(found: Vec<InstanceInfo>, spot_id: &str) -> Option<InstanceInfo> {
-    if let Some(i) = found.iter().find(|i| !i.is_stopped()) {
-        return Some(i.clone());
-    }
-    found
-        .iter()
-        .find(|i| i.instance_id == spot_id)
-        .or(found.first())
-        .cloned()
-}
-
 impl GameServerService {
     pub fn new(backend: Arc<dyn GameServerBackend>, config: &Config) -> Self {
-        let fallback = (!config.ec2_instance_minecraft_ondemand.is_empty()).then(|| Fallback {
-            on_demand: config.ec2_instance_minecraft_ondemand.clone(),
-            data_volume: config.ebs_volume_minecraft_data.clone(),
-        });
         Self {
             backend,
-            minecraft: Instances {
-                spot: config.ec2_instance_minecraft.clone(),
-                fallback,
-            },
+            minecraft_instance: config.ec2_instance_minecraft.clone(),
             start_locks: Mutex::new(HashMap::new()),
             op_guards: SERVERS
                 .iter()
@@ -516,10 +355,10 @@ impl GameServerService {
         }
     }
 
-    /// インスタンスの組の設定名への対応（ゲームを足すときはここも 1 行足す）
-    fn instances(&self, def: &ServerDef) -> &Instances {
+    /// インスタンス ID の設定名への対応（ゲームを足すときはここも 1 行足す）
+    fn instance_id(&self, def: &ServerDef) -> &str {
         match def.key {
-            "minecraft" => &self.minecraft,
+            "minecraft" => &self.minecraft_instance,
             _ => unreachable!("SERVERS にあるキーだけが来る"),
         }
     }
@@ -551,9 +390,8 @@ impl GameServerService {
         let mut servers = serde_json::Map::new();
         let mut failed = false;
         for def in SERVERS {
-            let inst = self.instances(def);
-            let found = match self.backend.describe(&inst.ids()).await {
-                Ok(f) => pick_active(f, &inst.spot),
+            let found = match self.backend.describe(self.instance_id(def)).await {
+                Ok(f) => f,
                 Err(e) => {
                     // AWS のエラー文は画面に出さずログにだけ残す（§6.3）
                     tracing::error!(error = format!("{e:#}"), target = def.key, "状態取得に失敗");
@@ -594,7 +432,7 @@ impl GameServerService {
         self.start_locks.lock().expect("locks").insert(def.key, now);
         self.drop_cache();
 
-        let result = self.start_inner(self.instances(def)).await;
+        let result = self.start_inner(self.instance_id(def)).await;
         if result.is_err() {
             // 失敗したら、すぐやり直せるようロックを外す
             self.start_locks.lock().expect("locks").remove(def.key);
@@ -603,75 +441,36 @@ impl GameServerService {
         result
     }
 
-    async fn start_inner(&self, inst: &Instances) -> AppResult<String> {
+    async fn start_inner(&self, id: &str) -> AppResult<String> {
         let found = self
             .backend
-            .describe(&inst.ids())
+            .describe(id)
             .await
             .map_err(AppError::Upstream)?;
-        if !found.iter().any(|i| i.instance_id == inst.spot) {
+        let Some(inst) = found else {
             // ID の書き間違いか、誰かが終了した。新しく作ることはしない
             return Err(AppError::Upstream(anyhow::anyhow!(
-                "スポットのインスタンス {} が見つかりません（終了済みか ID の間違い）",
-                inst.spot
+                "インスタンス {id} が見つかりません（終了済みか ID の間違い）"
             )));
-        }
-        if found.iter().any(|i| !i.is_stopped()) {
+        };
+        if !inst.is_stopped() {
             return Err(AppError::Conflict(
                 "⚠️ すでに起動しているか、停止処理中です。".to_owned(),
             ));
         }
-
-        // データの EBS をスポットのほうへ戻す（前回オンデマンドで動かしたとき）
-        if let Some(fb) = &inst.fallback {
-            let at = self
-                .backend
-                .volume_attached_to(&fb.data_volume)
-                .await
-                .map_err(AppError::Upstream)?;
-            if at.as_deref() != Some(inst.spot.as_str()) {
-                self.backend
-                    .move_volume(&fb.data_volume, at.as_deref(), &inst.spot)
-                    .await
-                    .map_err(AppError::Upstream)?;
-            }
-        }
-
         self.backend
-            .set_game_status(&inst.spot, GAME_STATUS_BOOTING)
+            .set_game_status(id, GAME_STATUS_BOOTING)
             .await
             .map_err(AppError::Upstream)?;
-        let spot_err = match self.backend.start(&inst.spot).await {
-            Ok(()) => return Ok("🚀 起動リクエストを送信しました".to_owned()),
-            Err(StartError::Other(e)) => return Err(AppError::Upstream(e)),
-            Err(StartError::SpotUnavailable(e)) => e,
-        };
-        tracing::warn!(
-            error = format!("{spot_err:#}"),
-            "スポットで起動できなかった"
-        );
-
-        let Some(fb) = &inst.fallback else {
-            return Err(AppError::Conflict(
-                "⚠️ いまスポットの空きがありません。しばらくしてからもう一度押してください。"
-                    .to_owned(),
-            ));
-        };
-        self.backend
-            .move_volume(&fb.data_volume, Some(&inst.spot), &fb.on_demand)
-            .await
-            .map_err(AppError::Upstream)?;
-        self.backend
-            .set_game_status(&fb.on_demand, GAME_STATUS_BOOTING)
-            .await
-            .map_err(AppError::Upstream)?;
-        match self.backend.start(&fb.on_demand).await {
-            Ok(()) => Ok(
-                "🚀 スポットに空きが無いため、オンデマンドで起動しました（料金は割高です）"
-                    .to_owned(),
-            ),
-            Err(StartError::SpotUnavailable(e) | StartError::Other(e)) => {
-                Err(AppError::Upstream(e))
+        match self.backend.start(id).await {
+            Ok(()) => Ok("🚀 起動リクエストを送信しました".to_owned()),
+            Err(StartError::Other(e)) => Err(AppError::Upstream(e)),
+            Err(StartError::SpotUnavailable(e)) => {
+                tracing::warn!(error = format!("{e:#}"), "スポットで起動できなかった");
+                Err(AppError::Conflict(
+                    "⚠️ いまスポットの空きがありません。しばらくしてからもう一度押してください。"
+                        .to_owned(),
+                ))
             }
         }
     }
@@ -686,24 +485,18 @@ impl GameServerService {
 
         let found = self
             .backend
-            .describe(&self.instances(def).ids())
+            .describe(self.instance_id(def))
             .await
             .map_err(AppError::Upstream)?;
-        let targets: Vec<_> = found
-            .into_iter()
-            .filter(|i| i.state == "pending" || i.state == "running")
-            .collect();
-        if targets.is_empty() {
+        let Some(inst) = found.filter(|i| i.state == "pending" || i.state == "running") else {
             return Err(AppError::Conflict(
                 "⚠️ 停止するサーバーが見つかりません".to_owned(),
             ));
-        }
-        for i in &targets {
-            self.backend
-                .stop(&i.instance_id)
-                .await
-                .map_err(AppError::Upstream)?;
-        }
+        };
+        self.backend
+            .stop(&inst.instance_id)
+            .await
+            .map_err(AppError::Upstream)?;
         self.start_locks.lock().expect("locks").remove(def.key);
         self.drop_cache();
         Ok("停止リクエストを送信しました".to_owned())

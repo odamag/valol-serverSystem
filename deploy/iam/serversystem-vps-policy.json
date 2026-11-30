@@ -2,12 +2,9 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "Describe",
+      "Sid": "DescribeInstances",
       "Effect": "Allow",
-      "Action": [
-        "ec2:DescribeInstances",
-        "ec2:DescribeVolumes"
-      ],
+      "Action": "ec2:DescribeInstances",
       "Resource": "*"
     },
     {
@@ -35,23 +32,6 @@
         },
         "ForAllValues:StringEquals": {
           "aws:TagKeys": "GameStatus"
-        }
-      }
-    },
-    {
-      "Sid": "MoveMinecraftDataVolume",
-      "Effect": "Allow",
-      "Action": [
-        "ec2:AttachVolume",
-        "ec2:DetachVolume"
-      ],
-      "Resource": [
-        "arn:aws:ec2:ap-northeast-1:ACCOUNT_ID:instance/*",
-        "arn:aws:ec2:ap-northeast-1:ACCOUNT_ID:volume/*"
-      ],
-      "Condition": {
-        "StringEquals": {
-          "aws:ResourceTag/ServerSystem": "minecraft"
         }
       }
     },

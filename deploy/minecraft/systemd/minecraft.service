@@ -5,7 +5,7 @@ Description=Minecraft server
 Wants=network-online.target
 After=network-online.target
 RequiresMountsFor=/srv/minecraft
-# データの EBS が付いていない（オンデマンドへ付け替え中など）ときは何もしない
+# データの EBS が付いていない（マウントに失敗した）ときは何もしない
 ConditionPathExists=/srv/minecraft/server/server.properties
 
 [Service]

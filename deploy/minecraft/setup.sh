@@ -1,6 +1,5 @@
 #!/bin/bash
 # 新しい arm64 のインスタンス（Amazon Linux 2023）に 1 回だけ流すセットアップ。
-# スポットのインスタンスと、待機用のオンデマンドのインスタンスの両方で流す。
 #
 # 使い方（インスタンスの中で。リポジトリの deploy/minecraft を /tmp/minecraft に置いてから）:
 #   sudo bash /tmp/minecraft/setup.sh            # OS 側だけ（Java・ユーザー・スクリプト・systemd）
@@ -16,7 +15,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 dnf install -y java-21-amazon-corretto-headless zstd
 java -version
 
-# 実行ユーザー。オンデマンドへ EBS を付け替えてもファイルの持ち主が変わらないよう、UID を固定する
+# 実行ユーザー。インスタンスを作り直して EBS を付け替えてもファイルの持ち主が変わらないよう、UID を固定する
 getent group minecraft >/dev/null || groupadd --gid 25565 minecraft
 id minecraft >/dev/null 2>&1 || useradd --uid 25565 --gid minecraft --home-dir /srv/minecraft \
   --no-create-home --shell /sbin/nologin minecraft

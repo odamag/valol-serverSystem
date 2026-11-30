@@ -5,7 +5,7 @@ Rust（`Ec2Backend`）が使う AWS の権限。考え方は [11 の「AWS の I
 作るときに CloudShell で置き換える。
 
 Minecraft は「永続スポットの停止/起動」の方式（[deploy/minecraft/README.md](../minecraft/README.md)）。
-サイトはインスタンスを**新しく作らず、終了もしない**。起動・停止と、スポットに空きが無いときのデータの EBS の付け替えだけをする。
+サイトはインスタンスを**新しく作らず、終了もしない**。起動・停止と、`GameStatus` タグの書き換えだけをする。
 
 | 置き換える文字 | 入れる値 |
 |---|---|
@@ -17,10 +17,9 @@ Minecraft は「永続スポットの停止/起動」の方式（[deploy/minecra
 
 | Sid | 許すこと |
 |---|---|
-| `Describe` | インスタンスと EBS の一覧（リソースで絞れない操作） |
+| `DescribeInstances` | インスタンスの一覧（リソースで絞れない操作） |
 | `StartStopMinecraftOnly` | `ServerSystem=minecraft` のタグが付いたインスタンスの起動・停止だけ。**終了（terminate）と新規作成（run）はできない** |
 | `TagGameStatusOnly` | そのインスタンスの `GameStatus` タグを書くことだけ（起動の前に `Booting` に戻すため）。`ServerSystem` や `Name` のタグは書き換えられないので、ほかのインスタンスを操作の対象に入れることはできない |
-| `MoveMinecraftDataVolume` | `ServerSystem=minecraft` のタグが付いた EBS とインスタンスの間での付け外しだけ（スポットに空きが無いときに、データの EBS を待機用のオンデマンドへ付け替えるため）。EBS の削除やスナップショットはできない |
 | `UpsertMinecraftRecord` | そのホストゾーンの `MINECRAFT_DNS_NAME` の A レコードを UPSERT することだけ（`ForAllValues` の条件で、ほかの名前・ほかの種類・削除はできない）。止めて起動し直すたびに変わる公開 IP を、いつもの名前に反映するため |
 
 Lightsail を操作する権限は付けない。
@@ -29,16 +28,15 @@ Lightsail を操作する権限は付けない。
 
 | 旧 Sid | 新 |
 |---|---|
-| `DescribeInstances` | `Describe` に `ec2:DescribeVolumes` を足した |
+| `DescribeInstances` | そのまま |
 | `RunFromMinecraftTemplate` | **消した**（新しく作らない） |
 | `TagOnLaunchOnly` | **消した**。かわりに `TagGameStatusOnly` |
 | `TerminateMinecraftOnly` | **消した**。かわりに `StartStopMinecraftOnly`（終了はできない） |
 | `PassGameServerRole` | **消した**（インスタンスを作らないので、ロールを渡すこともない） |
-| — | `MoveMinecraftDataVolume` を足した |
 | `UpsertMinecraftRecord` | そのまま |
 
 条件のタグを `Name=minecraft` から `ServerSystem=minecraft` に変えたのは、移行の間、旧サーバー（`Name=minecraft`）と新サーバーを取り違えないため。
-新しいインスタンスと EBS には `ServerSystem=minecraft` を付け、`Name` は `minecraft-arm` などにする。旧ポリシーのままのサイトは新しいインスタンスを見つけられず、終了もできない。
+新しいインスタンスには `ServerSystem=minecraft` を付け、`Name` は `minecraft-arm` などにする。旧ポリシーのままのサイトは新しいインスタンスを見つけられず、終了もできない。
 
 ## ポリシーを新しい版にする（CloudShell・東京リージョン）
 
@@ -86,7 +84,6 @@ CloudShell で、VPS のキーを**その場の変数だけ**に入れて流す�
 export AWS_ACCESS_KEY_ID=<VPS のキー> AWS_SECRET_ACCESS_KEY=<VPS の秘密> AWS_SESSION_TOKEN=
 aws sts get-caller-identity --query Arn --output text   # .../user/serversystem-vps と出る
 SPOT=i-...   # 新しいスポットのインスタンス
-VOL=vol-...  # データの EBS
 ```
 
 | # | コマンド | 期待する結果 |
@@ -97,8 +94,7 @@ VOL=vol-...  # データの EBS
 | 4 | `aws ec2 create-tags --dry-run --resources $SPOT --tags Key=GameStatus,Value=Booting` | `DryRunOperation` |
 | 5 | `aws ec2 create-tags --dry-run --resources $SPOT --tags Key=Name,Value=x` | `UnauthorizedOperation`（`GameStatus` 以外のタグは書けない） |
 | 6 | `aws ec2 terminate-instances --dry-run --instance-ids $SPOT` | `UnauthorizedOperation`（終了はできない） |
-| 7 | `aws ec2 detach-volume --dry-run --volume-id $VOL` | `DryRunOperation` |
-| 8 | `minecraft` 以外のインスタンスがあれば `aws ec2 stop-instances --dry-run --instance-ids <その ID>` | `UnauthorizedOperation` |
+| 7 | `minecraft` 以外のインスタンスがあれば `aws ec2 stop-instances --dry-run --instance-ids <その ID>` | `UnauthorizedOperation` |
 
 終わったら `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN` で CloudShell 自身の権限に戻す。
 

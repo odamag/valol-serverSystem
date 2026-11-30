@@ -479,7 +479,6 @@ CREATE TABLE site_passes (
 | `DISCORD_GUILD_ID` | | メンバーかどうかを確かめるギルド |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_REGION` | | EC2（aws-config が自動で読む） |
 | `EC2_INSTANCE_MINECRAFT` | `i-0123...` | Minecraft の永続スポットのインスタンス ID（起動・停止するだけ） |
-| `EC2_INSTANCE_MINECRAFT_ONDEMAND` / `EBS_VOLUME_MINECRAFT_DATA` | `i-...` / `vol-...` | スポットに空きが無いときの、待機用のオンデマンドと付け替えるデータの EBS（両方空なら切り替えない） |
 | `RIOT_API_KEY` | | LoL 戦績 |
 | `LOL_MEMBERS` | `名前#JP1,名前2#TAG` | 戦績を出すメンバー（カンマ区切り、`#` の前が名前・後がタグ） |
 | `RUNNING_API_BASE` | `https://xxxx.execute-api.ap-northeast-1.amazonaws.com` | ランニングの API Gateway |
@@ -512,8 +511,8 @@ CREATE TABLE site_passes (
 - **起動・停止の方式**（2026-11 に変更。手順と EC2 側のファイルは [deploy/minecraft/README.md](../../deploy/minecraft/README.md)）:
   - インスタンスは永続（persistent）スポット・中断時 stop の 1 台を使い続ける。サイトは `StartInstances` / `StopInstances` をするだけで、新しく作ったり終了したりはしない。
   - 起動の前に `GameStatus=Booting` を付け直す（止める前の `Online` が残っているため）。
-  - `StartInstances` が `InsufficientInstanceCapacity` などで失敗したら、データの EBS を待機用のオンデマンドへ付け替えて、そちらを起動する（設定したときだけ）。次の起動では EBS をスポットへ戻す。
-  - 状態は設定したインスタンス ID で引く（`Name` タグでは探さない）。止まっていないほうを画面に出す。
+  - `StartInstances` が `InsufficientInstanceCapacity` などで失敗したら、起動せずに「しばらくしてからもう一度」と返す（409）。オンデマンドには切り替えない（待機用のインスタンスの維持費をかけないため。旧方式も空きが無ければ起動できなかった）。
+  - 状態は設定したインスタンス ID で引く（`Name` タグでは探さない）。
 - **Minecraft サーバー側との約束**（サーバーの起動構成を変えるときも守る）:
   - 準備ができたら、サーバー自身が `GameStatus=Online` のタグを付ける（起動直後は `Booting`）。
   - 無人になったら、サーバー自身が `save-all` してから OS を止める（インスタンスは「停止」。終了しない）。
