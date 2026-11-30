@@ -1,0 +1,23 @@
+#!/bin/bash
+# 起動のたびに、DNS 名の A レコードを今の公開 IP に書き換える（minecraft-dns.service から呼ぶ）。
+# Elastic IP は停止中も課金されるので使わない。
+# サイト（Rust）も running を見たときに同じ書き換えをするが、スポットの中断のあと EC2 が自動で
+# 起動し直したときなど、だれもサイトを開いていなくても名前が合うよう、ここでも書く。
+. /usr/local/lib/minecraft/mc-lib.sh
+
+if [ -z "${DNS_NAME:-}" ] || [ -z "${HOSTED_ZONE_ID:-}" ]; then
+  log "DNS_NAME か HOSTED_ZONE_ID が空なので書き換えません"
+  exit 0
+fi
+
+ip=""
+for _ in $(seq 1 30); do
+  ip=$(imds public-ipv4 || true)
+  [ -n "$ip" ] && break
+  sleep 2
+done
+[ -n "$ip" ] || { log "公開 IP が取れませんでした"; exit 1; }
+
+batch=$(printf '{"Changes":[{"Action":"UPSERT","ResourceRecordSet":{"Name":"%s","Type":"A","TTL":60,"ResourceRecords":[{"Value":"%s"}]}}]}' "$DNS_NAME" "$ip")
+aws route53 change-resource-record-sets --hosted-zone-id "$HOSTED_ZONE_ID" --change-batch "$batch" >/dev/null
+log "$DNS_NAME -> $ip"

@@ -1,0 +1,47 @@
+#!/bin/bash
+# 1 分ごと（minecraft-idle.timer）に動く。
+# - スポットの中断の予告（2 分前）が来たら、すぐ save-all flush する（そのあと EC2 が止める）
+# - だれもいない状態が IDLE_MINUTES 分（既定 15）続いたら、保存 → サーバー停止 →
+#   （期限なら）S3 へバックアップ → OS を止める。インスタンスは「停止」になる（終了ではない）
+#
+# 起動直後でワールドの読み込み中（RCON が応答しない）も「だれもいない」と数える。
+# /etc/minecraft/no-autostop があれば止めない（セットアップや作業の間に使う）。
+. /usr/local/lib/minecraft/mc-lib.sh
+
+counter=/run/minecraft-idle-minutes   # /run は起動のたびに空になる
+
+if imds spot/instance-action >/dev/null 2>&1; then
+  log "スポットの中断の予告を受けました。保存します"
+  /usr/local/bin/mc-rcon say "AWS の都合でまもなくサーバーが止まります。ワールドは保存されます" || true
+  /usr/local/bin/mc-rcon save-all flush || true
+  exit 0
+fi
+
+players=0
+if out=$(/usr/local/bin/mc-rcon list 2>/dev/null); then
+  # 例: "There are 2 of a max of 20 players online: a, b"
+  players=$(sed -n 's/^There are \([0-9]\+\) of.*/\1/p' <<<"$out")
+  players=${players:-0}
+fi
+
+if [ "$players" -gt 0 ]; then
+  echo 0 > "$counter"
+  exit 0
+fi
+
+idle=$(( $(cat "$counter" 2>/dev/null || echo 0) + 1 ))
+echo "$idle" > "$counter"
+log "だれもいない: ${idle}/${IDLE_MINUTES} 分"
+[ "$idle" -ge "$IDLE_MINUTES" ] || exit 0
+
+if [ -e /etc/minecraft/no-autostop ]; then
+  log "/etc/minecraft/no-autostop があるので止めません"
+  exit 0
+fi
+
+log "${IDLE_MINUTES} 分だれもいないので止めます"
+/usr/local/bin/mc-rcon say "${IDLE_MINUTES} 分間だれもいないので、サーバーを停止します" || true
+/usr/local/bin/mc-rcon save-all flush || true
+systemctl stop minecraft          # ExecStop（mc-stop）が stop を送り、終わるまで待つ
+/usr/local/bin/mc-backup --if-due || log "バックアップに失敗しました（停止は続けます）"
+systemctl poweroff                # InstanceInitiatedShutdownBehavior=stop なので「停止」になる

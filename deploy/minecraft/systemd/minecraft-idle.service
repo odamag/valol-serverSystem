@@ -1,0 +1,8 @@
+# /etc/systemd/system/minecraft-idle.service
+# だれもいない状態が続いたら保存して止める（minecraft-idle.timer から 1 分ごとに呼ぶ）
+[Unit]
+Description=Stop the instance when nobody is playing Minecraft
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/mc-idle-check

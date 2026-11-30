@@ -478,7 +478,8 @@ CREATE TABLE site_passes (
 | `DISCORD_REDIRECT_URI` | `https://example.com/api/v1/auth/discord/callback` | |
 | `DISCORD_GUILD_ID` | | メンバーかどうかを確かめるギルド |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_REGION` | | EC2（aws-config が自動で読む） |
-| `EC2_LT_MINECRAFT` | `lt-0123...` | Minecraft の起動テンプレート ID（版は `$Latest` で起動する） |
+| `EC2_INSTANCE_MINECRAFT` | `i-0123...` | Minecraft の永続スポットのインスタンス ID（起動・停止するだけ） |
+| `EC2_INSTANCE_MINECRAFT_ONDEMAND` / `EBS_VOLUME_MINECRAFT_DATA` | `i-...` / `vol-...` | スポットに空きが無いときの、待機用のオンデマンドと付け替えるデータの EBS（両方空なら切り替えない） |
 | `RIOT_API_KEY` | | LoL 戦績 |
 | `LOL_MEMBERS` | `名前#JP1,名前2#TAG` | 戦績を出すメンバー（カンマ区切り、`#` の前が名前・後がタグ） |
 | `RUNNING_API_BASE` | `https://xxxx.execute-api.ap-northeast-1.amazonaws.com` | ランニングの API Gateway |
@@ -499,21 +500,24 @@ CREATE TABLE site_passes (
 | `running` | `Online` | — | `ready` |
 | `running` | それ以外 | — | `loading` |
 | `pending` | — | — | `pending` ← **変更**（今の PHP では `stopped` と出てしまう） |
-| 見つからない | — | 120 秒以内 | `pending` |
-| 見つからない | — | なし | `stopped` |
+| `stopped`・見つからない | — | 120 秒以内 | `pending` |
+| `stopped`・見つからない | — | なし | `stopped`（止まっていれば `GameStatus` は空で返す） |
 
 - 起動中ロックは、ロックファイルをやめて**メモリ上**（`Mutex<HashMap<target, 時刻>>`）に持つ。プロセスは 1 つなので足りる。再起動すると消えるが、起動のときに必ず EC2 に問い合わせて重複を確かめるので困らない。「ロックを確かめる → EC2 を確かめる → 起動する」の間は、ターゲットごとの Mutex で 1 つずつしか通さない（同時に 2 回押しても 2 台立たない）。
 - 状態の取得結果は **3 秒キャッシュ**する。複数の人が 5 秒ごとに見ても、AWS への問い合わせは増えない。起動・停止をしたらキャッシュを捨てる。
 - **接続先の名前（`host`）と DNS の書き換え**（`MINECRAFT_DNS_NAME` と `ROUTE53_HOSTED_ZONE_ID` の両方があるときだけ。両方空なら何もせず `host` は常に空）:
-  - 起動のたびに新しい EC2 が立って公開 IP が変わるので、名前（例 `mc.valolbeta.com`）の A レコードを Route 53 に UPSERT する（TTL 60、`DnsUpdater` の後ろに隠す。本物は `Route53Updater`）。
+  - 止めて起動し直すと公開 IP が変わる（Elastic IP は停止中も課金されるので使わない）ので、名前（例 `mc.valolbeta.com`）の A レコードを Route 53 に UPSERT する（TTL 60、`DnsUpdater` の後ろに隠す。本物は `Route53Updater`）。
   - 書くのは `status` の中。インスタンスが `running` で公開 IP があり、それが「最後に DNS に書いた IP」（メモリ上）と違うときだけ。3 秒キャッシュが当たったときは何もしない。失敗してもログに残すだけで `status` は失敗させず、次の `status` でやり直す。再起動で覚えた IP が消えても、次に 1 回書くだけ。
   - 応答の各サーバーの `host` は、今の公開 IP が「最後に DNS に書いた IP」と同じとき（名前がもう今の IP を指しているとき）だけ DNS 名、それ以外は空文字。画面は `host` があれば `host`（ポートが 25565 以外なら `host:port`）、なければ `ip:port` を出す。
-- 起動のパラメータ（スポット・one-time・中断時 terminate・`Name` と `GameStatus=Booting` のタグ）は今と同じにする。
-- **Minecraft サーバー側との約束**（サーバーの起動構成を変えるときも守る。サーバー側の改修は、このリニューアルとは別に進めてよい）:
-  - 起動テンプレートは ID を変えず、AMI などを変えるときは**同じテンプレートの新しい版**にする（サイトは `$Latest` で起動する）。
-  - 準備ができたら、サーバー自身が `GameStatus=Online` のタグを付ける。
-  - 無人になったら、サーバー自身が終了する（サイトは、インスタンスが消えたら「停止」と表示するだけ）。
-  - 終了の途中で `GameStatus` を `Offline` などに戻さない（`running` の間に一瞬「読み込み中」と出てしまうため）。
+- **起動・停止の方式**（2026-11 に変更。手順と EC2 側のファイルは [deploy/minecraft/README.md](../../deploy/minecraft/README.md)）:
+  - インスタンスは永続（persistent）スポット・中断時 stop の 1 台を使い続ける。サイトは `StartInstances` / `StopInstances` をするだけで、新しく作ったり終了したりはしない。
+  - 起動の前に `GameStatus=Booting` を付け直す（止める前の `Online` が残っているため）。
+  - `StartInstances` が `InsufficientInstanceCapacity` などで失敗したら、データの EBS を待機用のオンデマンドへ付け替えて、そちらを起動する（設定したときだけ）。次の起動では EBS をスポットへ戻す。
+  - 状態は設定したインスタンス ID で引く（`Name` タグでは探さない）。止まっていないほうを画面に出す。
+- **Minecraft サーバー側との約束**（サーバーの起動構成を変えるときも守る）:
+  - 準備ができたら、サーバー自身が `GameStatus=Online` のタグを付ける（起動直後は `Booting`）。
+  - 無人になったら、サーバー自身が `save-all` してから OS を止める（インスタンスは「停止」。終了しない）。
+  - 止める途中で `GameStatus` を `Offline` などに戻さない（`running` の間に一瞬「読み込み中」と出てしまうため）。
 
 ---
 

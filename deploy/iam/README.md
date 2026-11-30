@@ -4,59 +4,70 @@ Rust（`Ec2Backend`）が使う AWS の権限。考え方は [11 の「AWS の I
 `serversystem-vps-policy.json` は、リポジトリが公開なので、アカウント ID などを**置き換え前の文字**で書いてある。
 作るときに CloudShell で置き換える。
 
+Minecraft は「永続スポットの停止/起動」の方式（[deploy/minecraft/README.md](../minecraft/README.md)）。
+サイトはインスタンスを**新しく作らず、終了もしない**。起動・停止と、スポットに空きが無いときのデータの EBS の付け替えだけをする。
+
 | 置き換える文字 | 入れる値 |
 |---|---|
 | `ACCOUNT_ID` | AWS のアカウント ID（12 桁） |
-| `LAUNCH_TEMPLATE_ID` | Minecraft の起動テンプレートの ID（VPS の `EC2_LT_MINECRAFT` と同じ `lt-...`） |
 | `HOSTED_ZONE_ID` | Minecraft の DNS 名を管理している Route 53 のホストゾーン ID（VPS の `ROUTE53_HOSTED_ZONE_ID` と同じ。`Z...`）。DNS を書き換えないなら `UpsertMinecraftRecord` の文ごと消す |
 | `MINECRAFT_DNS_NAME` | Minecraft につなぐ名前（VPS の `MINECRAFT_DNS_NAME` と同じ。小文字・末尾の `.` なし。例 `mc.valolbeta.com`） |
-| `ROLE_NAME` | 起動テンプレートに付いているインスタンスプロファイルのロール名。付いていなければ `PassGameServerRole` の文ごと消す |
 
 各文の意味:
 
 | Sid | 許すこと |
 |---|---|
-| `DescribeInstances` | インスタンスの一覧（リソースで絞れない操作） |
-| `RunFromMinecraftTemplate` | Minecraft の起動テンプレートを使った起動だけ（`ec2:LaunchTemplate` の条件。テンプレートを使わない起動や、ほかのテンプレートからの起動はできない） |
-| `TagOnLaunchOnly` | 起動と同時のタグ付けだけ（あとからタグを書き換えて、終了の制限をすり抜けることはできない） |
-| `TerminateMinecraftOnly` | `Name=minecraft` のタグが付いたインスタンスの終了だけ |
-| `UpsertMinecraftRecord` | そのホストゾーンの `MINECRAFT_DNS_NAME` の A レコードを UPSERT することだけ（`ForAllValues` の条件で、ほかの名前・ほかの種類・削除はできない）。起動のたびに変わる公開 IP を、いつもの名前に反映するため |
-| `PassGameServerRole` | 起動テンプレートのインスタンスプロファイルのロールを EC2 に渡すことだけ |
+| `Describe` | インスタンスと EBS の一覧（リソースで絞れない操作） |
+| `StartStopMinecraftOnly` | `ServerSystem=minecraft` のタグが付いたインスタンスの起動・停止だけ。**終了（terminate）と新規作成（run）はできない** |
+| `TagGameStatusOnly` | そのインスタンスの `GameStatus` タグを書くことだけ（起動の前に `Booting` に戻すため）。`ServerSystem` や `Name` のタグは書き換えられないので、ほかのインスタンスを操作の対象に入れることはできない |
+| `MoveMinecraftDataVolume` | `ServerSystem=minecraft` のタグが付いた EBS とインスタンスの間での付け外しだけ（スポットに空きが無いときに、データの EBS を待機用のオンデマンドへ付け替えるため）。EBS の削除やスナップショットはできない |
+| `UpsertMinecraftRecord` | そのホストゾーンの `MINECRAFT_DNS_NAME` の A レコードを UPSERT することだけ（`ForAllValues` の条件で、ほかの名前・ほかの種類・削除はできない）。止めて起動し直すたびに変わる公開 IP を、いつもの名前に反映するため |
 
 Lightsail を操作する権限は付けない。
 
-## 作る手順（CloudShell・東京リージョン）
+## 旧方式（起動テンプレートから one-time スポットを起動・終了）からの差分
 
-### 1. 起動テンプレートを確かめる
+| 旧 Sid | 新 |
+|---|---|
+| `DescribeInstances` | `Describe` に `ec2:DescribeVolumes` を足した |
+| `RunFromMinecraftTemplate` | **消した**（新しく作らない） |
+| `TagOnLaunchOnly` | **消した**。かわりに `TagGameStatusOnly` |
+| `TerminateMinecraftOnly` | **消した**。かわりに `StartStopMinecraftOnly`（終了はできない） |
+| `PassGameServerRole` | **消した**（インスタンスを作らないので、ロールを渡すこともない） |
+| — | `MoveMinecraftDataVolume` を足した |
+| `UpsertMinecraftRecord` | そのまま |
 
-```bash
-LT=lt-xxxxxxxxxxxxxxxxx   # VPS の EC2_LT_MINECRAFT と同じ値
-aws sts get-caller-identity --query Account --output text
-aws ec2 describe-launch-template-versions --launch-template-id "$LT" --versions '$Latest' \
-  --query 'LaunchTemplateVersions[0].LaunchTemplateData.{Image:ImageId,Type:InstanceType,Profile:IamInstanceProfile,Tags:TagSpecifications}'
-```
+条件のタグを `Name=minecraft` から `ServerSystem=minecraft` に変えたのは、移行の間、旧サーバー（`Name=minecraft`）と新サーバーを取り違えないため。
+新しいインスタンスと EBS には `ServerSystem=minecraft` を付け、`Name` は `minecraft-arm` などにする。旧ポリシーのままのサイトは新しいインスタンスを見つけられず、終了もできない。
 
-`Profile` に `Arn` か `Name` があれば、そのインスタンスプロファイルのロール名を調べる:
+## ポリシーを新しい版にする（CloudShell・東京リージョン）
 
-```bash
-aws iam get-instance-profile --instance-profile-name <プロファイル名> --query 'InstanceProfile.Roles[].RoleName' --output text
-```
-
-### 2. ポリシーを作る
+[移行手順](../minecraft/README.md)の「切り替え」のときに流す。**この版にすると、旧サーバー（起動テンプレートからの起動・終了）はサイトから操作できなくなる。**
+curl は main のファイルを取るので、この変更が main にマージされてから流す（マージ前に流すときは、ブランチの raw URL にする）。
+管理ポリシーは最大 5 版まで。いっぱいなら、古い版を `aws iam list-policy-versions` で確かめてから `aws iam delete-policy-version` で消す（消す前に、どの版かを確かめる）。
 
 ```bash
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
-ROLE=<ロール名>   # プロファイルが無ければ空のままにする
 ZONE=Z0123456789ABC          # VPS の ROUTE53_HOSTED_ZONE_ID と同じ値
 DNS_NAME=mc.valolbeta.com    # VPS の MINECRAFT_DNS_NAME と同じ値
 curl -fsSL https://raw.githubusercontent.com/odamag/valol-serverSystem/main/deploy/iam/serversystem-vps-policy.json \
-  | sed -e "s/ACCOUNT_ID/$ACCOUNT/g" -e "s/LAUNCH_TEMPLATE_ID/$LT/g" -e "s/ROLE_NAME/$ROLE/g" \
-        -e "s/HOSTED_ZONE_ID/$ZONE/g" -e "s/MINECRAFT_DNS_NAME/$DNS_NAME/g" > policy.json
-# プロファイルが無いときだけ:
-# jq 'del(.Statement[] | select(.Sid == "PassGameServerRole"))' policy.json > p && mv p policy.json
+  | sed -e "s/ACCOUNT_ID/$ACCOUNT/g" -e "s/HOSTED_ZONE_ID/$ZONE/g" -e "s/MINECRAFT_DNS_NAME/$DNS_NAME/g" > policy.json
 # DNS を書き換えないときだけ:
 # jq 'del(.Statement[] | select(.Sid == "UpsertMinecraftRecord"))' policy.json > p && mv p policy.json
-grep -E 'ACCOUNT_ID|LAUNCH_TEMPLATE_ID|ROLE_NAME|HOSTED_ZONE_ID|MINECRAFT_DNS_NAME' policy.json || echo 置き換え済み
+grep -E 'ACCOUNT_ID|HOSTED_ZONE_ID|MINECRAFT_DNS_NAME' policy.json || echo 置き換え済み
+
+# 今の既定の版を控えておく（戻すときに使う）
+aws iam get-policy --policy-arn "arn:aws:iam::$ACCOUNT:policy/serversystem-vps" --query Policy.DefaultVersionId --output text
+
+aws iam create-policy-version --policy-arn "arn:aws:iam::$ACCOUNT:policy/serversystem-vps" \
+  --policy-document file://policy.json --set-as-default
+```
+
+戻すとき: `aws iam set-default-policy-version --policy-arn ... --version-id <控えた版>`。
+
+ユーザーをまだ作っていないとき（初めて作る）は、`create-policy-version` のかわりに次を流す:
+
+```bash
 aws iam create-policy --policy-name serversystem-vps --policy-document file://policy.json
 aws iam create-user --user-name serversystem-vps
 aws iam attach-user-policy --user-name serversystem-vps --policy-arn "arn:aws:iam::$ACCOUNT:policy/serversystem-vps"
@@ -67,49 +78,31 @@ aws iam create-access-key --user-name serversystem-vps
 VPS の `/etc/serversystem/env` の `AWS_ACCESS_KEY_ID`・`AWS_SECRET_ACCESS_KEY` に入れ、`sudo systemctl restart serversystem`。
 CloudShell の `policy.json` は消してよい（秘密は入っていない）。
 
-### 2'. すでに作ってあるポリシーに `UpsertMinecraftRecord` を足す（更新）
+## `--dry-run` で確かめる（VPS のキーで）
 
-ポリシーを作ったあとで DNS の書き換えを足すときの手順。手順 2 と同じ置き換えをした `policy.json` を作り直し、新しい版にして既定にする。
-curl は main のファイルを取るので、この変更が main にマージされてから流す。
-（管理ポリシーは最大 5 版まで。いっぱいなら古い版を `aws iam delete-policy-version` で消す。）
+CloudShell で、VPS のキーを**その場の変数だけ**に入れて流す（`aws configure` には保存しない）。
 
 ```bash
-ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
-# LT・ROLE・ZONE・DNS_NAME を手順 2 と同じ値で入れてから、手順 2 の curl | sed で policy.json を作り直す
-aws iam create-policy-version --policy-arn "arn:aws:iam::$ACCOUNT:policy/serversystem-vps" \
-  --policy-document file://policy.json --set-as-default
-```
-
-そのあと VPS の `/etc/serversystem/env` に `MINECRAFT_DNS_NAME` と `ROUTE53_HOSTED_ZONE_ID` を足し、`sudo systemctl restart serversystem`。
-Minecraft を起動して、状態が `running` になると、名前の A レコード（TTL 60）が公開 IP に書き換わる（`dig mc.valolbeta.com` で確かめる）。
-
-### 3. `--dry-run` で確かめる（新しいキーで）
-
-CloudShell で、新しいキーを**その場の変数だけ**に入れて流す（`aws configure` には保存しない）。
-
-```bash
-export AWS_ACCESS_KEY_ID=<新しいキー> AWS_SECRET_ACCESS_KEY=<新しい秘密> AWS_SESSION_TOKEN=
+export AWS_ACCESS_KEY_ID=<VPS のキー> AWS_SECRET_ACCESS_KEY=<VPS の秘密> AWS_SESSION_TOKEN=
 aws sts get-caller-identity --query Arn --output text   # .../user/serversystem-vps と出る
+SPOT=i-...   # 新しいスポットのインスタンス
+VOL=vol-...  # データの EBS
 ```
 
 | # | コマンド | 期待する結果 |
 |---|---|---|
 | 1 | `aws ec2 describe-instances --dry-run` | `DryRunOperation`（許されている） |
-| 2 | 下の「起動」 | `DryRunOperation` |
-| 3 | `aws ec2 run-instances --dry-run --image-id <手順 1 の Image> --instance-type t3.micro` | `UnauthorizedOperation`（テンプレートを使わない起動はできない） |
-| 4 | `aws ec2 create-tags --dry-run --resources <どれかのインスタンス ID> --tags Key=Name,Value=minecraft` | `UnauthorizedOperation`（あとからのタグ付けはできない） |
-| 5 | `minecraft` 以外のインスタンスがあれば `aws ec2 terminate-instances --dry-run --instance-ids <その ID>` | `UnauthorizedOperation` |
-
-起動（Rust と同じ指定）:
-
-```bash
-aws ec2 run-instances --dry-run \
-  --launch-template "LaunchTemplateId=$LT,Version=\$Latest" \
-  --instance-market-options '{"MarketType":"spot","SpotOptions":{"SpotInstanceType":"one-time","InstanceInterruptionBehavior":"terminate"}}' \
-  --tag-specifications 'ResourceType=instance,Tags=[{Key=Name,Value=minecraft},{Key=GameStatus,Value=Booting}]'
-```
+| 2 | `aws ec2 start-instances --dry-run --instance-ids $SPOT` | `DryRunOperation` |
+| 3 | `aws ec2 stop-instances --dry-run --instance-ids $SPOT` | `DryRunOperation` |
+| 4 | `aws ec2 create-tags --dry-run --resources $SPOT --tags Key=GameStatus,Value=Booting` | `DryRunOperation` |
+| 5 | `aws ec2 create-tags --dry-run --resources $SPOT --tags Key=Name,Value=x` | `UnauthorizedOperation`（`GameStatus` 以外のタグは書けない） |
+| 6 | `aws ec2 terminate-instances --dry-run --instance-ids $SPOT` | `UnauthorizedOperation`（終了はできない） |
+| 7 | `aws ec2 detach-volume --dry-run --volume-id $VOL` | `DryRunOperation` |
+| 8 | `minecraft` 以外のインスタンスがあれば `aws ec2 stop-instances --dry-run --instance-ids <その ID>` | `UnauthorizedOperation` |
 
 終わったら `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN` で CloudShell 自身の権限に戻す。
 
 `UnauthorizedOperation` になるはずのところで止まらない、または `DryRunOperation` になるはずのところで `UnauthorizedOperation` になったときは、
 エラーに付く `Encoded authorization failure message` を `aws sts decode-authorization-message --encoded-message <文字列>`（CloudShell 自身の権限で）で読み、ポリシーを直す。
+
+EBS を KMS のカスタマー管理キーで暗号化しているときは、起動に `kms:CreateGrant` などが要る。既定の `aws/ebs` キーなら要らない。

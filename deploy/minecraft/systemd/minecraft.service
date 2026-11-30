@@ -1,0 +1,37 @@
+# /etc/systemd/system/minecraft.service
+# Minecraft サーバー本体。データの EBS（/srv/minecraft）が付いているときだけ起動する。
+[Unit]
+Description=Minecraft server
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/srv/minecraft
+# データの EBS が付いていない（オンデマンドへ付け替え中など）ときは何もしない
+ConditionPathExists=/srv/minecraft/server/server.properties
+
+[Service]
+Type=simple
+User=minecraft
+Group=minecraft
+WorkingDirectory=/srv/minecraft/server
+EnvironmentFile=/etc/minecraft/env
+# JAVA_OPTS と MC_JAR は /etc/minecraft/env に書く（m7g.large はメモリ 8 GiB。-Xmx6G くらい）
+ExecStart=/usr/bin/java $JAVA_OPTS -jar ${MC_JAR} nogui
+# RCON に応答したら GameStatus=Online（サイトの「準備完了」）。失敗してもサーバーは止めない（先頭の -）
+ExecStartPost=-/usr/local/bin/mc-mark-online
+# RCON で stop（ワールドを保存して終わる）を送り、終わるまで待つ
+ExecStop=/usr/local/bin/mc-stop $MAINPID
+# Java は SIGTERM で終わると 143 を返す
+SuccessExitStatus=0 143
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=15min
+TimeoutStopSec=180
+# 少しだけ守りを固める（ワールドのディレクトリにだけ書ける）
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/srv/minecraft
+
+[Install]
+WantedBy=multi-user.target

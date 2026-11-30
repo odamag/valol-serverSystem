@@ -1,0 +1,17 @@
+#!/bin/bash
+# minecraft.service の ExecStop。RCON で stop を送り（ワールドを保存して終わる）、プロセスが終わるまで待つ。
+# systemd は ExecStop が終わった時点で残ったプロセスを止めるので、ここで待たないと保存の途中で切られる。
+# 引数: $MAINPID
+set -u
+pid="${1:-}"
+if ! /usr/local/bin/mc-rcon stop; then
+  # RCON が使えないときは SIGTERM（Minecraft は SIGTERM でも保存してから終わる）
+  [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null
+fi
+[ -z "$pid" ] && exit 0
+for _ in $(seq 1 170); do
+  kill -0 "$pid" 2>/dev/null || exit 0
+  sleep 1
+done
+echo "170 秒待っても終わりませんでした" >&2
+exit 1

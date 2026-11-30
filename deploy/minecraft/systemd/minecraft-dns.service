@@ -1,0 +1,15 @@
+# /etc/systemd/system/minecraft-dns.service
+# 起動のたびに DNS 名を今の公開 IP に向ける（Elastic IP は使わない）
+[Unit]
+Description=Point the Minecraft DNS name at this instance
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/mc-update-dns
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

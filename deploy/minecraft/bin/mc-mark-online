@@ -1,0 +1,18 @@
+#!/bin/bash
+# minecraft.service の ExecStartPost。サーバーが RCON に応答したら GameStatus=Online を付ける。
+# 起動直後は Booting にしておく（止める前の Online が残っていると、サイトが「準備完了」と誤って出すため）。
+. /usr/local/lib/minecraft/mc-lib.sh
+
+set_game_status Booting || log "Booting のタグを付けられませんでした（続けます）"
+
+# ワールドの読み込みが終わるまで RCON は応答しない。最大 10 分待つ
+for _ in $(seq 1 120); do
+  if /usr/local/bin/mc-rcon list >/dev/null 2>&1; then
+    set_game_status Online || log "Online のタグを付けられませんでした"
+    log "Online"
+    exit 0
+  fi
+  sleep 5
+done
+log "10 分待っても RCON が応答しませんでした"
+exit 1

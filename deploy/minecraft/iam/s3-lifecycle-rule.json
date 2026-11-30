@@ -1,0 +1,10 @@
+{
+  "ID": "minecraft-arm-keep-recent",
+  "Filter": { "Prefix": "minecraft/arm/" },
+  "Status": "Enabled",
+  "NoncurrentVersionExpiration": {
+    "NoncurrentDays": 1,
+    "NewerNoncurrentVersions": 3
+  },
+  "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 1 }
+}

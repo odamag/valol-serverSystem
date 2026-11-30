@@ -1,0 +1,77 @@
+#!/usr/bin/python3 -I
+"""Minecraft の RCON に 1 つコマンドを送り、返事を表示する。
+
+使い方: mc-rcon <コマンド...>    例: mc-rcon save-all flush
+ポートとパスワードは server.properties（enable-rcon=true のとき）から読む。
+RCON はこのマシンの中（127.0.0.1）からだけ使う。セキュリティグループで 25575 を開けないこと。
+つながらないときは終了コード 2。
+"""
+import os
+import socket
+import struct
+import sys
+
+PROPS = os.environ.get("MC_PROPERTIES", "/srv/minecraft/server/server.properties")
+
+
+def read_props(path):
+    props = {}
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                props[k.strip()] = v.strip()
+    return props
+
+
+def send(sock, req_id, kind, body):
+    data = struct.pack("<ii", req_id, kind) + body.encode("utf-8") + b"\x00\x00"
+    sock.sendall(struct.pack("<i", len(data)) + data)
+
+
+def recv_exact(sock, n):
+    buf = b""
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError("RCON の接続が切れました")
+        buf += chunk
+    return buf
+
+
+def recv(sock):
+    (length,) = struct.unpack("<i", recv_exact(sock, 4))
+    data = recv_exact(sock, length)
+    req_id, kind = struct.unpack("<ii", data[:8])
+    return req_id, kind, data[8:-2].decode("utf-8", "replace")
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("使い方: mc-rcon <コマンド...>", file=sys.stderr)
+        return 1
+    try:
+        props = read_props(PROPS)
+        if props.get("enable-rcon") != "true":
+            print("server.properties で enable-rcon=true になっていません", file=sys.stderr)
+            return 2
+        port = int(props.get("rcon.port", "25575"))
+        password = props.get("rcon.password", "")
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as sock:
+            send(sock, 1, 3, password)  # 3 = ログイン
+            req_id, _, _ = recv(sock)
+            if req_id == -1:
+                print("RCON のパスワードが違います", file=sys.stderr)
+                return 2
+            send(sock, 2, 2, " ".join(sys.argv[1:]))  # 2 = コマンド
+            _, _, body = recv(sock)
+            print(body)
+            return 0
+    except (OSError, ConnectionError, ValueError) as e:
+        print(f"RCON につながりません: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
