@@ -474,6 +474,7 @@ CREATE TABLE site_passes (
 | `APP_COOKIE_SECURE` | `true` | 開発時だけ `false` |
 | `APP_SITE_GATE_ENABLED` | `true` | 合言葉のミドルウェアの ON/OFF。段階 2〜3 の途中までは `false`（[12](12_migration_plan.md#stage3)） |
 | `SITE_PASSWORD_HASH` | `$2y$10$...` | 合言葉の bcrypt ハッシュ |
+| `MINECRAFT_ADMIN_PASSWORD_HASH`（省略可） | `$2y$10$...` | Minecraft の管理者パスワードの bcrypt ハッシュ（`serversystem hash-password`）。最新版への更新・ワールドの作成と削除に要る。空なら 403。`Debug` では伏せ字 |
 | `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | | OAuth |
 | `DISCORD_REDIRECT_URI` | `https://example.com/api/v1/auth/discord/callback` | |
 | `DISCORD_GUILD_ID` | | メンバーかどうかを確かめるギルド |
@@ -513,6 +514,30 @@ CREATE TABLE site_passes (
   - 起動の前に `GameStatus=Booting` を付け直す（止める前の `Online` が残っているため）。
   - `StartInstances` が `InsufficientInstanceCapacity` などで失敗したら、起動せずに「しばらくしてからもう一度」と返す（409）。オンデマンドには切り替えない（待機用のインスタンスの維持費をかけないため。旧方式も空きが無ければ起動できなかった）。
   - 状態は設定したインスタンス ID で引く（`Name` タグでは探さない）。
+- **更新・ワールドの操作**（2026-11 に追加。EC2 側は [deploy/minecraft/README.md](../../deploy/minecraft/README.md)）。SSH や SSM の権限をサイトに渡さず、止まっているインスタンスにも指示を出せるよう、**インスタンスのタグ**でやり取りする。値が空文字のタグは「無い」と同じ。
+
+  | タグ | 書く人 | 意味 |
+  |---|---|---|
+  | `McTargetVersion` | サイト | 次の起動で入れたい Minecraft のバージョン |
+  | `McTargetWorld` | サイト | 次の起動で使うワールド名 |
+  | `McNewWorld` | サイト（管理者） | 新しく作る設定 `seed=<seed>/difficulty=<d>/hardcore=<0\|1>/gamemode=<g>`。インスタンスが作り終えたら空にする |
+  | `McDeleteWorld` | サイト（管理者） | 消してほしいワールド名（1 つ）。インスタンスが消し終えたら空にする |
+  | `McVersion` `McUpdateError` `McWorlds` `McWorldInfo` `McWorld` `McDiskFree` | インスタンス | 今の版・更新できなかった理由・ワールド一覧・各ワールドの設定・今のワールド・EBS の空き（GB） |
+
+  - ワールド名は `^[a-z0-9_-]{1,32}$`、シードは `^[-0-9A-Za-z_]{0,32}$`（空ならランダム）、difficulty は `peaceful/easy/normal/hard`、gamemode は `survival/creative`。ハードコアは survival かつ hard のときだけ（違えば 400）。
+  - API（どれも合言葉が要る。POST は Origin の確認あり。応答は `{"success","message"}`）:
+
+    | パス | ボディ | 管理者 | 動き |
+    |---|---|---|---|
+    | `POST /api/v1/servers/{target}/world` | `{"world"}` | 不要 | 停止中で、`McWorlds` にある名前だけ。`McTargetWorld` → `Booting` → 起動 |
+    | `POST .../update` | `{"adminPassword"}` | 必要 | 停止中だけ。最新版をその場で取り直し（失敗 502）、入っている版と同じなら 409「すでに最新です」。`McTargetVersion` → `Booting` → 起動 |
+    | `POST .../world/create` | `{"world","seed","difficulty","hardcore","gamemode","adminPassword"}` | 必要 | 停止中だけ。同じ名前（`McWorlds`・削除予約中）があれば 409。`McNewWorld` → `McTargetWorld` → `Booting` → 起動 |
+    | `POST .../world/delete` | `{"world","adminPassword"}` | 必要 | `McWorlds` に無い・今のワールド（`McWorld`）・`McTargetWorld`・ほかの削除予約中は 409。`McDeleteWorld` を書くだけ（起動しない。動いていても可） |
+
+  - 起動を伴うもの（更新・作成・切り替え）は、起動と同じ起動中ロックとターゲットごとの Mutex を使う。動いていれば 409「停止してから操作してください」。スポットに空きが無い 409 では「次に起動したときに…」を添える（タグは残る）。
+  - **管理者パスワード**（`MINECRAFT_ADMIN_PASSWORD_HASH`。`routes/servers.rs` の `require_admin` 1 か所で確かめ、3 つのルートで共通）: 設定が空なら 403「管理者パスワードが設定されていません」、違えば 403「管理者パスワードが違います」。失敗は IP ごとに数え（`AppState.admin_login_limiter`。10 分で 5 回。合言葉のものとは別）、続けば 429。管理者の確認は、入力の検証より先にする。
+  - **status の項目**: `version`・`latestVersion`・`updateAvailable`（両方あって違うとき）・`updateError`・`world`・`worlds`（`[{name,difficulty,hardcore,gamemode}]`。`McWorldInfo` に無いものは設定を空に）・`diskFreeGb`（数でなければ `null`）・`adminEnabled`。止まっていてもタグから出す。
+  - **最新版**は `VersionSource`（本物は `MojangVersions`。`piston-meta.mojang.com` の version manifest の `latest.release`）で取る。status は **1 時間キャッシュ**し、取れなければ空のまま status は成功させる（取れなかったときは 60 秒あけて取り直す）。更新ボタンは、キャッシュを使わずにその場で取り直す。
 - **Minecraft サーバー側との約束**（サーバーの起動構成を変えるときも守る）:
   - 準備ができたら、サーバー自身が `GameStatus=Online` のタグを付ける（起動直後は `Booting`）。
   - 無人になったら、サーバー自身が `save-all` してから OS を止める（インスタンスは「停止」。終了しない）。
@@ -608,22 +633,31 @@ impl DiscordOAuth {
 }
 
 // ── services/game_servers.rs ──────────────────────────────
-#[async_trait] pub trait GameServerBackend: Send + Sync {
-    async fn find_instance(&self, name_tag: &str) -> anyhow::Result<Option<InstanceInfo>>; // 終了済みは除く
-    async fn run_from_template(&self, launch_template_id: &str, name_tag: &str) -> anyhow::Result<()>;
-    async fn terminate(&self, instance_id: &str) -> anyhow::Result<()>;
+#[async_trait] pub trait GameServerBackend: Send + Sync {                    // 永続スポットを起動・停止するだけ（作らない・終了しない）
+    async fn describe(&self, instance_id: &str) -> anyhow::Result<Option<InstanceInfo>>; // 終了済みなら None
+    async fn set_tag(&self, instance_id: &str, key: &str, value: &str) -> anyhow::Result<()>;
+    async fn start(&self, instance_id: &str) -> Result<(), StartError>;      // スポットに空きが無いと SpotUnavailable
+    async fn stop(&self, instance_id: &str) -> anyhow::Result<()>;
 }
 #[async_trait] pub trait DnsUpdater: Send + Sync {                            // 機能オフなら持たない（Option）
     async fn upsert_a(&self, zone_id: &str, name: &str, ip: &str) -> anyhow::Result<()>;
 }
-pub struct InstanceInfo { pub instance_id: String, pub state: String, pub public_ip: Option<String>, pub game_status: Option<String> }
-pub struct GameServerService { /* backend, 起動テンプレート ID, ロック, キャッシュ */ }
+#[async_trait] pub trait VersionSource: Send + Sync {                         // 本物は MojangVersions（version manifest）
+    async fn latest_release(&self) -> anyhow::Result<String>;
+}
+pub struct InstanceInfo { pub instance_id: String, pub state: String, pub public_ip: Option<String>, pub game_status: Option<String>, /* Mc* のタグ */ }
+pub struct GameServerService { /* backend, インスタンス ID, ロック, キャッシュ, DNS, 最新版のキャッシュ */ }
 impl GameServerService {
     pub fn new(backend: Arc<dyn GameServerBackend>, config: &Config) -> Self;
     pub fn with_dns(self, dns: Arc<dyn DnsUpdater>) -> Self;                   // 本番だけ付ける（§6.6）
-    pub async fn status(&self, now: i64) -> AppResult<serde_json::Value>;      // 今の status.php と同じ形
+    pub fn with_versions(self, versions: Arc<dyn VersionSource>) -> Self;      // 本番だけ付ける
+    pub async fn status(&self, now: i64) -> AppResult<serde_json::Value>;      // 今の status.php の形 ＋ バージョン・ワールドの項目
     pub async fn start(&self, target: &str, now: i64) -> AppResult<String>;    // 成功時の message
     pub async fn stop(&self, target: &str) -> AppResult<String>;
+    pub async fn update(&self, target: &str, now: i64) -> AppResult<String>;   // 管理者（ルートで require_admin）
+    pub async fn switch_world(&self, target: &str, world: &str, now: i64) -> AppResult<String>;
+    pub async fn create_world(&self, target: &str, new: &NewWorld, now: i64) -> AppResult<String>; // 管理者
+    pub async fn delete_world(&self, target: &str, world: &str) -> AppResult<String>;              // 管理者
 }
 
 // ── services/lol_streak.rs ────────────────────────────────

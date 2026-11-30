@@ -3,7 +3,7 @@
 # Elastic IP は停止中も課金されるので使わない。
 # サイト（Rust）も running を見たときに同じ書き換えをするが、スポットの中断のあと EC2 が自動で
 # 起動し直したときなど、だれもサイトを開いていなくても名前が合うよう、ここでも書く。
-. /usr/local/lib/minecraft/mc-lib.sh
+. "${MC_LIB:-/usr/local/lib/minecraft/mc-lib.sh}"
 
 if [ -z "${DNS_NAME:-}" ] || [ -z "${HOSTED_ZONE_ID:-}" ]; then
   log "DNS_NAME か HOSTED_ZONE_ID が空なので書き換えません"

@@ -74,6 +74,7 @@ sudo nano /etc/serversystem/env
 | `APP_PUBLIC_ORIGIN` | 新しいサイトの URL（`https://<ドメイン>`）。末尾に `/` を付けない |
 | `APP_SITE_GATE_ENABLED` | 段階 2〜3 の途中までは `false` |
 | `SITE_PASSWORD_HASH` | 今の `site_config.php` の bcrypt ハッシュ（`$2y$...`）と同じ値 |
+| `MINECRAFT_ADMIN_PASSWORD_HASH`（省略可） | Minecraft の**管理者パスワード**の bcrypt ハッシュ。`serversystem hash-password`（`SITE_PASSWORD_HASH` と同じ作り方。合言葉とは別のパスワードにする）。最新版への更新・ワールドの新規作成と削除は、合言葉に加えてこのパスワードを毎回送る。**空なら、それらの操作は 403 で使えない**（起動・停止・既存のワールドへの切り替えは合言葉だけ）。間違いが 10 分で 5 回続いた IP は 429（合言葉とは別に数える） |
 | `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | Discord Developer Portal → アプリ → OAuth2（Client Secret は「Reset Secret」で表示）。今の `discord_config.php` と同じ値 |
 | `DISCORD_REDIRECT_URI` | `https://<ドメイン>/api/v1/auth/discord/callback`。同じものを Developer Portal の OAuth2 → Redirects にも足す |
 | `DISCORD_GUILD_ID` | Discord のユーザー設定で「開発者モード」を ON → サーバー名を右クリック → 「サーバー ID をコピー」 |

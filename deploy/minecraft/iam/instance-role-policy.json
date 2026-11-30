@@ -2,7 +2,7 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "TagOwnGameStatusOnly",
+      "Sid": "TagOwnStatusKeysOnly",
       "Effect": "Allow",
       "Action": "ec2:CreateTags",
       "Resource": "arn:aws:ec2:ap-northeast-1:ACCOUNT_ID:instance/*",
@@ -11,7 +11,17 @@
           "aws:ResourceTag/ServerSystem": "minecraft"
         },
         "ForAllValues:StringEquals": {
-          "aws:TagKeys": "GameStatus"
+          "aws:TagKeys": [
+            "GameStatus",
+            "McVersion",
+            "McUpdateError",
+            "McWorlds",
+            "McWorldInfo",
+            "McWorld",
+            "McDiskFree",
+            "McDeleteWorld",
+            "McNewWorld"
+          ]
         }
       }
     },
@@ -29,22 +39,10 @@
       }
     },
     {
-      "Sid": "PutWeeklyBackup",
-      "Effect": "Allow",
-      "Action": [
-        "s3:PutObject",
-        "s3:AbortMultipartUpload"
-      ],
-      "Resource": "arn:aws:s3:::BUCKET_NAME/minecraft/arm/*"
-    },
-    {
-      "Sid": "ReadBackupsForRestore",
+      "Sid": "ReadOldBackupsForMigration",
       "Effect": "Allow",
       "Action": "s3:GetObject",
-      "Resource": [
-        "arn:aws:s3:::BUCKET_NAME/minecraft/arm/*",
-        "arn:aws:s3:::BUCKET_NAME/OLD_BACKUP_PREFIX*"
-      ]
+      "Resource": "arn:aws:s3:::BUCKET_NAME/OLD_BACKUP_PREFIX*"
     }
   ]
 }

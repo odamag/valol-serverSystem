@@ -24,11 +24,17 @@
 //! | GET    /api/v1/servers                    | servers::list             | **SitePass（必ず）** | -  |
 //! | POST   /api/v1/servers/{target}/start     | servers::start            | **SitePass（必ず）** | -  |
 //! | POST   /api/v1/servers/{target}/stop      | servers::stop             | **SitePass（必ず）** | -  |
+//! | POST   /api/v1/servers/{target}/world     | servers::switch_world     | **SitePass（必ず）** | -  |
+//! | POST   /api/v1/servers/{target}/update    | servers::update           | **SitePass（必ず）**＋管理者パスワード | - |
+//! | POST   /api/v1/servers/{target}/world/create | servers::create_world  | **SitePass（必ず）**＋管理者パスワード | - |
+//! | POST   /api/v1/servers/{target}/world/delete | servers::delete_world  | **SitePass（必ず）**＋管理者パスワード | - |
 //! | GET    /api/v1/lol/streak                 | lol::streak               | ミドル     | -        |
 //! | *      /api/v1/running/{*rest}            | running::relay            | ミドル     | CurrentUser |
 //!
 //! - 「ミドル」= 上の 4 のミドルウェアで確かめる（`APP_SITE_GATE_ENABLED=false` の間は確かめない）。
 //! - 「SitePass（必ず）」= ミドルウェアに加え、ハンドラの引数の `SitePass` 抽出子で、設定にかかわらず確かめる（D2）。
+//! - 「管理者パスワード」= ボディの `adminPassword` を `MINECRAFT_ADMIN_PASSWORD_HASH`（bcrypt）と照合する
+//!   （`servers::require_admin`。未設定なら 403、失敗が続けば 429。合言葉とは別に数える）。
 //! - 「CurrentUser」はハンドラの引数の抽出子で確かめる（無ければ 401）。「MaybeUser」は無くてもよい。
 //! - 表に無いパスは 404、メソッド違いは 405（どちらも JSON）。合言葉が無ければ、その前に 401。
 
@@ -81,6 +87,19 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/servers", get(servers::list))
         .route("/api/v1/servers/{target}/start", post(servers::start))
         .route("/api/v1/servers/{target}/stop", post(servers::stop))
+        .route(
+            "/api/v1/servers/{target}/world",
+            post(servers::switch_world),
+        )
+        .route("/api/v1/servers/{target}/update", post(servers::update))
+        .route(
+            "/api/v1/servers/{target}/world/create",
+            post(servers::create_world),
+        )
+        .route(
+            "/api/v1/servers/{target}/world/delete",
+            post(servers::delete_world),
+        )
         // LoL 戦績
         .route("/api/v1/lol/streak", get(lol::streak))
         // ランニング（ホワイトリストはハンドラで確かめる）

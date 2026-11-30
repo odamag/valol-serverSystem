@@ -22,7 +22,7 @@
       }
     },
     {
-      "Sid": "TagGameStatusOnly",
+      "Sid": "TagGameStatusAndWorld",
       "Effect": "Allow",
       "Action": "ec2:CreateTags",
       "Resource": "arn:aws:ec2:ap-northeast-1:ACCOUNT_ID:instance/*",
@@ -31,7 +31,13 @@
           "aws:ResourceTag/ServerSystem": "minecraft"
         },
         "ForAllValues:StringEquals": {
-          "aws:TagKeys": "GameStatus"
+          "aws:TagKeys": [
+            "GameStatus",
+            "McTargetVersion",
+            "McTargetWorld",
+            "McNewWorld",
+            "McDeleteWorld"
+          ]
         }
       }
     },

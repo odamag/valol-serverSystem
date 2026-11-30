@@ -11,8 +11,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 
 [ "$(uname -m)" = aarch64 ] || { echo "arm64（aarch64）のインスタンスで流してください" >&2; exit 1; }
 
-# Java（Amazon Corretto 21 の arm64 版。ヘッドレス）と、バックアップに使う zstd
-dnf install -y java-21-amazon-corretto-headless zstd
+# Java（Amazon Corretto 21 の arm64 版。ヘッドレス）と、更新前のコピーに使う rsync
+dnf install -y java-21-amazon-corretto-headless rsync
 java -version
 
 # 実行ユーザー。インスタンスを作り直して EBS を付け替えてもファイルの持ち主が変わらないよう、UID を固定する
@@ -54,7 +54,7 @@ fi
 # スクリプト
 install -d /usr/local/lib/minecraft /etc/minecraft
 install -m 0644 "$here/bin/mc-lib.sh" /usr/local/lib/minecraft/mc-lib.sh
-for f in mc-rcon mc-stop mc-mark-online mc-update-dns mc-backup mc-idle-check; do
+for f in mc-rcon mc-stop mc-mark-online mc-update-dns mc-prepare mc-idle-check; do
   install -m 0755 "$here/bin/$f" "/usr/local/bin/$f"
 done
 [ -f /etc/minecraft/env ] || install -m 0644 "$here/minecraft.env.example" /etc/minecraft/env

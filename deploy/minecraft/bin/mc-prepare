@@ -1,0 +1,269 @@
+#!/bin/bash
+# minecraft.service の ExecStartPre=+（root）。Minecraft を起動する直前に、サイトがタグで頼んだことを実行する。
+#   a. 消してほしいワールド（McDeleteWorld）を消す
+#   b. Minecraft のバージョンの更新（McTargetVersion）
+#   c. 使うワールドの決定・新規作成（McTargetWorld / McNewWorld）
+#   d. 古いバージョンのワールドを新しいバージョンで開く前のコピー（pre-update）
+#   e. server.properties にワールドの設定を書く
+#   f. 今の状態をタグに書く（McVersion・McWorld・McWorlds・McWorldInfo・McDiskFree・McUpdateError）
+#
+# どこで失敗しても Minecraft は起動させる（終了コードは必ず 0。理由は journal と McUpdateError に残す）。
+# 更新やワールドの操作ができなかっただけで遊べなくなると、止まっているサーバーを直せないため。
+#
+# 場所と URL は環境変数で差し替えられる（mc-lib.sh の MC_ROOT・MC_DIR・IMDS_BASE ほか、MC_MANIFEST_URL）。
+. "${MC_LIB:-/usr/local/lib/minecraft/mc-lib.sh}"
+set +e
+trap 'exit 0' EXIT
+
+MC_MANIFEST_URL="${MC_MANIFEST_URL:-https://piston-meta.mojang.com/mc/game/version_manifest_v2.json}"
+MC_MIN_FREE_KB="${MC_MIN_FREE_KB:-1048576}"   # コピーや更新のあとにも残しておく空き（1 GiB）
+
+ERRORS=""
+add_error() {
+  log "エラー: $*"
+  ERRORS="${ERRORS:+$ERRORS. }$*"
+}
+avail_kb() { df -Pk "$1" | awk 'NR==2 { print $4 }'; }
+
+# 入っている Java の主なバージョン（"21.0.5" → 21、"1.8.0_392" → 8）
+java_major() {
+  java -version 2>&1 | awk -F'"' '/version "/ {
+    split($2, a, /[._-]/); print (a[1] == 1 ? a[2] : a[1]); exit }'
+}
+
+# ---- b. バージョンの更新 ------------------------------------------------------
+update_server() {
+  local target=$1 current work murl vurl url sha1 need have major dl
+  current=$(cat "$MC_DIR/.mc-version" 2>/dev/null)
+  if [ -z "$target" ] || [ "$target" = "$current" ]; then return 0; fi
+  if ! [[ "$target" =~ ^[0-9A-Za-z._-]{1,32}$ ]]; then
+    add_error "invalid target version"
+    return 1
+  fi
+  log "更新します: ${current:-不明} -> $target"
+  work=$(mktemp -d) || { add_error "update failed no temp dir"; return 1; }
+
+  # manifest → そのバージョンの JSON → ダウンロード先・sha1・必要な Java
+  curl -fsSL -m 30 -o "$work/manifest.json" "$MC_MANIFEST_URL" \
+    || { add_error "update failed cannot fetch manifest"; rm -rf "$work"; return 1; }
+  murl=$(python3 -I - "$work/manifest.json" "$target" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1]))
+for e in m["versions"]:
+    if e["id"] == sys.argv[2]:
+        print(e["url"])
+        break
+else:
+    sys.exit(1)
+PY
+  ) || { add_error "update failed version $target not in manifest"; rm -rf "$work"; return 1; }
+  curl -fsSL -m 30 -o "$work/version.json" "$murl" \
+    || { add_error "update failed cannot fetch version json"; rm -rf "$work"; return 1; }
+  mapfile -t info < <(python3 -I - "$work/version.json" <<'PY'
+import json, sys
+v = json.load(open(sys.argv[1]))
+print(v["downloads"]["server"]["url"])
+print(v["downloads"]["server"]["sha1"])
+print(v.get("javaVersion", {}).get("majorVersion", 8))
+PY
+  )
+  url=${info[0]:-}
+  sha1=${info[1]:-}
+  major=${info[2]:-}
+  if ! [[ "$url" =~ ^https?:// ]] || ! [[ "$sha1" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$major" =~ ^[0-9]+$ ]]; then
+    add_error "update failed bad version json"
+    rm -rf "$work"
+    return 1
+  fi
+
+  # Java が足りなければ更新しない（入れると起動できなくなる）
+  have=$(java_major)
+  if ! [[ "$have" =~ ^[0-9]+$ ]]; then
+    add_error "update failed cannot detect java version"
+    rm -rf "$work"
+    return 1
+  fi
+  if [ "$have" -lt "$major" ]; then
+    add_error "update skipped $target needs java $major but java $have is installed"
+    rm -rf "$work"
+    return 1
+  fi
+  rm -rf "$work"
+
+  have=$(avail_kb "$MC_ROOT")
+  need=$((MC_MIN_FREE_KB / 4))   # jar は数十 MB。余裕を見て 256 MiB
+  if [ "${have:-0}" -lt "$need" ]; then
+    add_error "update failed not enough disk space"
+    return 1
+  fi
+
+  dl="$MC_DIR/$MC_JAR.new"
+  if ! curl -fsSL -m 600 -o "$dl" "$url"; then
+    rm -f "$dl"
+    add_error "update failed download error"
+    return 1
+  fi
+  if ! echo "$sha1  $dl" | sha1sum -c --status; then
+    rm -f "$dl"
+    add_error "update failed sha1 mismatch"
+    return 1
+  fi
+
+  # 戻せるように、入れ替える前の jar を 1 世代だけ残す
+  mkdir -p "$MC_PRE_UPDATE"
+  if [ -f "$MC_DIR/$MC_JAR" ]; then
+    if ! cp -p "$MC_DIR/$MC_JAR" "$MC_PRE_UPDATE/server.jar"; then
+      rm -f "$dl"
+      add_error "update failed cannot keep old jar"
+      return 1
+    fi
+    printf '%s\n' "$current" >"$MC_PRE_UPDATE/server.jar.version"
+  fi
+  mv -f "$dl" "$MC_DIR/$MC_JAR" || { add_error "update failed cannot replace jar"; return 1; }
+  printf '%s\n' "$target" >"$MC_DIR/.mc-version"
+  own "$MC_DIR/$MC_JAR" "$MC_DIR/.mc-version"
+  log "更新しました: $target（旧 jar は $MC_PRE_UPDATE/server.jar）"
+}
+
+# ---- c. 使うワールドの決定 ----------------------------------------------------
+# .mc-settings の無い既存のワールドには、今の server.properties の値で作る
+ensure_settings() {
+  local w=$1 d h g
+  [ -f "$MC_DIR/$w/.mc-settings" ] && return 0
+  d=$(get_prop difficulty)
+  g=$(get_prop gamemode)
+  [ "$(get_prop hardcore)" = true ] && h=1 || h=0
+  case "$d" in peaceful | easy | normal | hard) ;; *) d=easy ;; esac
+  case "$g" in survival | creative | adventure | spectator) ;; *) g=survival ;; esac
+  printf 'difficulty=%s\nhardcore=%s\ngamemode=%s\n' "$d" "$h" "$g" >"$MC_DIR/$w/.mc-settings"
+  own "$MC_DIR/$w/.mc-settings"
+}
+
+# 新しいワールドを作る。new は `seed=<s>/difficulty=<d>/hardcore=<0|1>/gamemode=<g>`
+create_world() {
+  local w=$1 new=$2 seed d h g
+  local re='^seed=([-0-9A-Za-z_]{0,32})/difficulty=(peaceful|easy|normal|hard)/hardcore=([01])/gamemode=(survival|creative)$'
+  if ! [[ "$new" =~ $re ]]; then
+    add_error "invalid McNewWorld"
+    return 1
+  fi
+  seed=${BASH_REMATCH[1]}; d=${BASH_REMATCH[2]}; h=${BASH_REMATCH[3]}; g=${BASH_REMATCH[4]}
+  if [ "$h" = 1 ] && { [ "$g" != survival ] || [ "$d" != hard ]; }; then
+    add_error "invalid McNewWorld hardcore needs survival and hard"
+    return 1
+  fi
+  mkdir -p "$MC_DIR/$w" || return 1
+  printf 'difficulty=%s\nhardcore=%s\ngamemode=%s\n' "$d" "$h" "$g" >"$MC_DIR/$w/.mc-settings"
+  own "$MC_DIR/$w"
+  # Minecraft が level.dat を作ったあと、次の起動の mc-prepare が level-seed を空に戻す
+  NEW_SEED=$seed
+  log "新しいワールド $w を作ります（seed='$seed' difficulty=$d hardcore=$h gamemode=$g）"
+}
+
+# 結果: WORLD（使うワールド）、NEW_SEED（新規のときだけ。空文字もありうる）、CREATED（1 なら今作った）
+choose_world() {
+  local cur=$1 target=$2 new=$3
+  WORLD=$cur; CREATED=0; NEW_SEED=""; SEED_KEEP=0
+  if [ -z "$target" ] || [ "$target" = "$cur" ]; then
+    return 0
+  fi
+  if has_level "$target"; then
+    WORLD=$target
+  elif [ -n "$new" ] && [ ! -d "$MC_DIR/$target" ]; then
+    if create_world "$target" "$new"; then WORLD=$target; CREATED=1; fi
+  elif is_world_dir "$target"; then
+    WORLD=$target; SEED_KEEP=1   # 前の起動で作りかけ（level.dat がまだ無い）。シードはそのまま
+  else
+    add_error "world $target does not exist so keeping $cur"
+  fi
+}
+
+# ---- d. 古いバージョンのワールドを開く前のコピー -------------------------------
+# 空き容量が足りない・コピーに失敗したときは 1 を返す（開かない）
+prepare_world_copy() {
+  local w=$1 sv=$SERVER_VER dir wv need old have
+  dir="$MC_DIR/$w"
+  [ -n "$sv" ] || return 0
+  [ -d "$dir" ] || return 0
+  if [ -f "$dir/level.dat" ]; then
+    wv=$(cat "$dir/.mc-version" 2>/dev/null)
+    [ "$wv" != "$sv" ] || return 0
+    need=$(du -sk "$dir" | cut -f1)
+    old=$(du -sk "$MC_PRE_UPDATE/$w" 2>/dev/null | cut -f1)   # 前回のコピーは置き換わる
+    have=$(avail_kb "$MC_ROOT")
+    if [ $(( ${have:-0} + ${old:-0} )) -lt $(( need + MC_MIN_FREE_KB )) ]; then
+      add_error "world $w not opened because not enough disk space for backup copy"
+      return 1
+    fi
+    mkdir -p "$MC_PRE_UPDATE/$w"
+    if ! rsync -a --delete "$dir/" "$MC_PRE_UPDATE/$w/"; then
+      add_error "world $w not opened because backup copy failed"
+      return 1
+    fi
+    log "ワールド $w（版 ${wv:-不明}）を $MC_PRE_UPDATE/$w/ にコピーしました"
+  fi
+  printf '%s\n' "$sv" >"$dir/.mc-version"
+  own "$dir/.mc-version"
+}
+
+# ---- 本体 ---------------------------------------------------------------------
+cur_world=$(get_prop level-name)
+cur_world=${cur_world:-world}
+
+target_world=$(imds_tag McTargetWorld) || add_error "cannot read tags from IMDS"
+if [ -n "$target_world" ] && ! valid_world_name "$target_world"; then
+  add_error "invalid McTargetWorld"
+  target_world=""
+fi
+target_version=$(imds_tag McTargetVersion)
+new_world=$(imds_tag McNewWorld)
+
+# a. 削除（今の・目的のワールドは消さない）
+apply_delete_request "$cur_world" "${target_world:-$cur_world}" \
+  || add_error "world delete request was refused or failed"
+
+# b. 更新
+update_server "$target_version"
+SERVER_VER=$(cat "$MC_DIR/.mc-version" 2>/dev/null)
+
+# c. ワールド
+choose_world "$cur_world" "$target_world" "$new_world"
+if [ -n "$new_world" ]; then
+  # 作った・作れなかった・もうあった、のどれでも、残すと次の起動で作り直そうとするので空に戻す
+  NEW_TAG_CLEAR=1
+fi
+if [ "$CREATED" = 0 ] && has_level "$WORLD"; then ensure_settings "$WORLD"; fi
+
+# d. 開く前のコピー。できなければ元のワールドに戻す
+if ! prepare_world_copy "$WORLD"; then
+  WORLD=$cur_world; CREATED=0; SEED_KEEP=0
+  if has_level "$WORLD"; then
+    ensure_settings "$WORLD"
+    prepare_world_copy "$WORLD" || true   # 元のワールドも古ければ同じ理由で失敗する。そのまま開く
+  fi
+fi
+
+# e. server.properties
+if is_world_dir "$WORLD" || [ "$CREATED" = 1 ]; then
+  d=$(setting_get "$WORLD" difficulty)
+  h=$(setting_get "$WORLD" hardcore)
+  g=$(setting_get "$WORLD" gamemode)
+  [ -z "$d" ] || set_prop difficulty "$d"
+  [ -z "$h" ] || set_prop hardcore "$([ "$h" = 1 ] && echo true || echo false)"
+  [ -z "$g" ] || set_prop gamemode "$g"
+fi
+set_prop level-name "$WORLD"
+if [ "$CREATED" = 1 ]; then
+  set_prop level-seed "$NEW_SEED"
+elif [ "$SEED_KEEP" = 0 ]; then
+  set_prop level-seed ""   # 前に作ったときのシードが残っていると、別のワールドの作り直しに効いてしまう
+fi
+
+# f. タグ
+set_tag McVersion "$SERVER_VER" || log "McVersion を書けませんでした"
+publish_world_tags
+[ -z "${NEW_TAG_CLEAR:-}" ] || set_tag McNewWorld "" || true
+# 短い英数字の文にそろえる（タグに書けない文字は _ に、256 文字まで）
+set_tag McUpdateError "$(printf '%s' "$ERRORS" | tr -c 'A-Za-z0-9 _.:/=+@-' '_' | cut -c1-250)" \
+  || log "McUpdateError を書けませんでした"
+exit 0

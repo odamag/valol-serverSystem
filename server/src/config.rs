@@ -15,6 +15,8 @@ pub const DEFAULT_RIOT_PLATFORM_BASE: &str = "https://jp1.api.riotgames.com";
 
 /// `Config::for_test()` の `site_password_hash` に入っている合言葉
 pub const TEST_SITE_PASSWORD: &str = "test-site-password";
+/// `Config::for_test()` の `minecraft_admin_password_hash` に入っている管理者パスワード
+pub const TEST_ADMIN_PASSWORD: &str = "test-admin-password";
 
 /// LoL 戦績を出すメンバー（`LOL_MEMBERS` の 1 件。`名前#タグ`）
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +59,9 @@ pub struct Config {
     pub minecraft_dns_name: String,
     /// `ROUTE53_HOSTED_ZONE_ID`（先頭の `/hostedzone/` は取り除いてある。空なら DNS を書き換えない）
     pub route53_hosted_zone_id: String,
+    /// `MINECRAFT_ADMIN_PASSWORD_HASH`（bcrypt。最新版への更新・ワールドの作成と削除に要る。
+    /// 空なら管理者の操作は使えない）
+    pub minecraft_admin_password_hash: String,
     /// `RIOT_API_KEY`
     pub riot_api_key: String,
     /// `LOL_MEMBERS`（`名前#JP1,名前2#TAG`）
@@ -148,6 +153,9 @@ impl Config {
                     .to_owned(),
             );
         }
+        let minecraft_admin_password_hash = r
+            .optional("MINECRAFT_ADMIN_PASSWORD_HASH")
+            .unwrap_or_default();
         let riot_api_key = r.required("RIOT_API_KEY");
         let lol_members = match r.required("LOL_MEMBERS") {
             Some(raw) => match parse_lol_members(&raw) {
@@ -214,6 +222,7 @@ impl Config {
             ec2_instance_minecraft: ec2_instance_minecraft.expect("検査済み"),
             minecraft_dns_name,
             route53_hosted_zone_id,
+            minecraft_admin_password_hash,
             riot_api_key: riot_api_key.expect("検査済み"),
             lol_members: lol_members.expect("検査済み"),
             running_api_base: running_api_base.expect("検査済み"),
@@ -245,6 +254,7 @@ impl Config {
             ec2_instance_minecraft: "i-spot".to_owned(),
             minecraft_dns_name: String::new(),
             route53_hosted_zone_id: String::new(),
+            minecraft_admin_password_hash: bcrypt::hash(TEST_ADMIN_PASSWORD, 4).expect("bcrypt"),
             riot_api_key: "RGAPI-test".to_owned(),
             lol_members: vec![LolMember {
                 name: "テスト".to_owned(),
@@ -281,6 +291,7 @@ impl fmt::Debug for Config {
             .field("ec2_instance_minecraft", &self.ec2_instance_minecraft)
             .field("minecraft_dns_name", &self.minecraft_dns_name)
             .field("route53_hosted_zone_id", &self.route53_hosted_zone_id)
+            .field("minecraft_admin_password_hash", &HIDDEN)
             .field("riot_api_key", &HIDDEN)
             .field("lol_members", &self.lol_members)
             .field("running_api_base", &self.running_api_base)
@@ -483,6 +494,17 @@ mod tests {
         env.insert("EC2_INSTANCE_MINECRAFT", "lt-0123");
         let err = load(&env).unwrap_err().to_string();
         assert!(err.contains("EC2_INSTANCE_MINECRAFT（i- で始まる"), "{err}");
+    }
+
+    #[test]
+    fn admin_password_hash_is_optional_and_hidden() {
+        let c = load(&full_env()).unwrap();
+        assert_eq!(c.minecraft_admin_password_hash, "");
+        let mut env = full_env();
+        env.insert("MINECRAFT_ADMIN_PASSWORD_HASH", "$2y$10$adminhashvalue");
+        let c = load(&env).unwrap();
+        assert_eq!(c.minecraft_admin_password_hash, "$2y$10$adminhashvalue");
+        assert!(!format!("{c:?}").contains("adminhashvalue"));
     }
 
     #[test]

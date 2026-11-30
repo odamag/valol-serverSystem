@@ -2,11 +2,12 @@
 # 1 分ごと（minecraft-idle.timer）に動く。
 # - スポットの中断の予告（2 分前）が来たら、すぐ save-all flush する（そのあと EC2 が止める）
 # - だれもいない状態が IDLE_MINUTES 分（既定 15）続いたら、保存 → サーバー停止 →
-#   （期限なら）S3 へバックアップ → OS を止める。インスタンスは「停止」になる（終了ではない）
+#   OS を止める。インスタンスは「停止」になる（終了ではない）
+# - 動いている間も McDeleteWorld を見て、使っていないワールドなら消す（サイトの「削除」を待たせないため）
 #
 # 起動直後でワールドの読み込み中（RCON が応答しない）も「だれもいない」と数える。
 # /etc/minecraft/no-autostop があれば止めない（セットアップや作業の間に使う）。
-. /usr/local/lib/minecraft/mc-lib.sh
+. "${MC_LIB:-/usr/local/lib/minecraft/mc-lib.sh}"
 
 counter=/run/minecraft-idle-minutes   # /run は起動のたびに空になる
 
@@ -16,6 +17,10 @@ if imds spot/instance-action >/dev/null 2>&1; then
   /usr/local/bin/mc-rcon save-all flush || true
   exit 0
 fi
+
+# サイトからのワールド削除の依頼。使っているワールドは消さない。失敗しても自動停止は続ける
+apply_delete_request "$(get_prop level-name)" || true
+if [ -n "$DELETED_WORLD" ]; then publish_world_tags || true; fi
 
 players=0
 if out=$(/usr/local/bin/mc-rcon list 2>/dev/null); then
@@ -43,5 +48,4 @@ log "${IDLE_MINUTES} 分だれもいないので止めます"
 /usr/local/bin/mc-rcon say "${IDLE_MINUTES} 分間だれもいないので、サーバーを停止します" || true
 /usr/local/bin/mc-rcon save-all flush || true
 systemctl stop minecraft          # ExecStop（mc-stop）が stop を送り、終わるまで待つ
-/usr/local/bin/mc-backup --if-due || log "バックアップに失敗しました（停止は続けます）"
 systemctl poweroff                # InstanceInitiatedShutdownBehavior=stop なので「停止」になる

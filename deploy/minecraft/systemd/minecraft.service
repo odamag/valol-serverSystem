@@ -15,6 +15,9 @@ Group=minecraft
 WorkingDirectory=/srv/minecraft/server
 EnvironmentFile=/etc/minecraft/env
 # JAVA_OPTS と MC_JAR は /etc/minecraft/env に書く（m7g.large はメモリ 8 GiB。-Xmx6G くらい）
+# 起動の直前（root）に、サイトがタグで頼んだバージョンの更新・ワールドの切り替え/作成/削除をする。
+# 失敗しても必ず終了コード 0 で、そのまま起動する（理由は journal と McUpdateError タグ）
+ExecStartPre=+/usr/local/bin/mc-prepare
 ExecStart=/usr/bin/java $JAVA_OPTS -jar ${MC_JAR} nogui
 # RCON に応答したら GameStatus=Online（サイトの「準備完了」）。失敗してもサーバーは止めない（先頭の -）
 ExecStartPost=-/usr/local/bin/mc-mark-online

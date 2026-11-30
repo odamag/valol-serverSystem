@@ -5,7 +5,7 @@ Rust（`Ec2Backend`）が使う AWS の権限。考え方は [11 の「AWS の I
 作るときに CloudShell で置き換える。
 
 Minecraft は「永続スポットの停止/起動」の方式（[deploy/minecraft/README.md](../minecraft/README.md)）。
-サイトはインスタンスを**新しく作らず、終了もしない**。起動・停止と、`GameStatus` タグの書き換えだけをする。
+サイトはインスタンスを**新しく作らず、終了もしない**。起動・停止と、指示用のタグ（`GameStatus`・`McTargetVersion`・`McTargetWorld`・`McNewWorld`・`McDeleteWorld`）の書き換えだけをする。
 
 | 置き換える文字 | 入れる値 |
 |---|---|
@@ -19,7 +19,7 @@ Minecraft は「永続スポットの停止/起動」の方式（[deploy/minecra
 |---|---|
 | `DescribeInstances` | インスタンスの一覧（リソースで絞れない操作） |
 | `StartStopMinecraftOnly` | `ServerSystem=minecraft` のタグが付いたインスタンスの起動・停止だけ。**終了（terminate）と新規作成（run）はできない** |
-| `TagGameStatusOnly` | そのインスタンスの `GameStatus` タグを書くことだけ（起動の前に `Booting` に戻すため）。`ServerSystem` や `Name` のタグは書き換えられないので、ほかのインスタンスを操作の対象に入れることはできない |
+| `TagGameStatusAndWorld` | そのインスタンスの `GameStatus`（起動の前に `Booting` に戻すため）・`McTargetVersion`（最新版に更新）・`McTargetWorld`（ワールドの切り替え）・`McNewWorld`（作成）・`McDeleteWorld`（削除の予約）のタグを書くことだけ。`ServerSystem` や `Name` のタグは書き換えられないので、ほかのインスタンスを操作の対象に入れることはできない |
 | `UpsertMinecraftRecord` | そのホストゾーンの `MINECRAFT_DNS_NAME` の A レコードを UPSERT することだけ（`ForAllValues` の条件で、ほかの名前・ほかの種類・削除はできない）。止めて起動し直すたびに変わる公開 IP を、いつもの名前に反映するため |
 
 Lightsail を操作する権限は付けない。
@@ -30,7 +30,7 @@ Lightsail を操作する権限は付けない。
 |---|---|
 | `DescribeInstances` | そのまま |
 | `RunFromMinecraftTemplate` | **消した**（新しく作らない） |
-| `TagOnLaunchOnly` | **消した**。かわりに `TagGameStatusOnly` |
+| `TagOnLaunchOnly` | **消した**。かわりに `TagGameStatusAndWorld`（旧名 `TagGameStatusOnly`。書けるタグのキーを増やした） |
 | `TerminateMinecraftOnly` | **消した**。かわりに `StartStopMinecraftOnly`（終了はできない） |
 | `PassGameServerRole` | **消した**（インスタンスを作らないので、ロールを渡すこともない） |
 | `UpsertMinecraftRecord` | そのまま |
@@ -92,7 +92,8 @@ SPOT=i-...   # 新しいスポットのインスタンス
 | 2 | `aws ec2 start-instances --dry-run --instance-ids $SPOT` | `DryRunOperation` |
 | 3 | `aws ec2 stop-instances --dry-run --instance-ids $SPOT` | `DryRunOperation` |
 | 4 | `aws ec2 create-tags --dry-run --resources $SPOT --tags Key=GameStatus,Value=Booting` | `DryRunOperation` |
-| 5 | `aws ec2 create-tags --dry-run --resources $SPOT --tags Key=Name,Value=x` | `UnauthorizedOperation`（`GameStatus` 以外のタグは書けない） |
+| 4b | `aws ec2 create-tags --dry-run --resources $SPOT --tags Key=McTargetVersion,Value=1.21.4 Key=McTargetWorld,Value=world Key=McNewWorld,Value=seed=/difficulty=normal/hardcore=0/gamemode=survival Key=McDeleteWorld,Value=old` | `DryRunOperation`（指示用の 5 つのキーは書ける） |
+| 5 | `aws ec2 create-tags --dry-run --resources $SPOT --tags Key=Name,Value=x` | `UnauthorizedOperation`（上の 5 つ以外のタグ。インスタンスが書く `McVersion` なども書けない） |
 | 6 | `aws ec2 terminate-instances --dry-run --instance-ids $SPOT` | `UnauthorizedOperation`（終了はできない） |
 | 7 | `minecraft` 以外のインスタンスがあれば `aws ec2 stop-instances --dry-run --instance-ids <その ID>` | `UnauthorizedOperation` |
 
