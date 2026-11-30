@@ -3087,3 +3087,20 @@ body {
   cursor: pointer;
   font: inherit;
 }
+
+/* ── Server Control: バージョン・ワールド・管理者メニュー ── */
+.server-section { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+.server-field-label { font-size: 0.8rem; color: var(--text-muted); }
+.server-input {
+  background: var(--main-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: inherit;
+  font-size: 0.875rem;
+}
+.server-input:disabled { opacity: 0.6; }
+.server-warn { font-size: 0.8rem; color: #f59e0b; margin-bottom: 8px; }
+.server-check { font-size: 0.85rem; display: flex; align-items: center; gap: 6px; }
+.admin-menu { margin-top: 16px; border-top: 1px solid var(--card-border); padding-top: 12px; }
+.admin-menu summary { cursor: pointer; font-size: 0.85rem; color: var(--text-muted); }
