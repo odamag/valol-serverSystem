@@ -47,7 +47,7 @@
 | D19 | 移す計算（ランニングの HMAC 署名・LoL の連勝計算・合言葉の bcrypt 照合）は、**固定の入出力（ゴールデンテスト）と本番での PHP との突き合わせ**で同じ結果になることを確かめる | [12 →](12_migration_plan.md#golden) |
 | D20 | 05 に書かれたセキュリティの穴 7 件と、今回の調査で見つけた 5 件を、新しい設計で塞ぐ | [→](#security) |
 | D21 | **新しいドメインを取る**。今の `valol.jellybean.jp`（ロリポップの共有ドメイン）からサイトの URL が変わる。段階 1 で新しい URL に移り、ロリポップからは新しい URL へ転送する | [12 →](12_migration_plan.md#stage1) |
-| D22 | 実装は**難しさに合わせてモデルの違う 3 つのエージェント**（Haiku / Sonnet / Opus）に任せる。つなぎ目・ユーザーとの共同作業・確認とコミットはメインが受け持つ | [13 →](13_tasks.md) |
+| D22 | 実装は**難しさに合わせてモデル指定を変えた 3 つのエージェント**（`impl-light` / `impl-standard` / `impl-heavy`）に任せる。つなぎ目・ユーザーとの共同作業・確認とコミットはメインが受け持つ | [13 →](13_tasks.md) |
 
 ---
 
@@ -735,4 +735,4 @@ pub fn json_request(method: &str, uri: &str, cookies: &[&str], body: Option<serd
 ## 10. 実装の進め方
 
 タスク表、担当エージェントとモデルの割り当て、ウェーブ、各タスクに渡すプロンプトは [13_tasks.md](13_tasks.md) にまとめた。
-エージェントの定義は `.claude/agents/` にある（`impl-light`＝Haiku、`impl-standard`＝Sonnet、`impl-heavy`＝Opus）。
+エージェントの定義は `.agents/plugins/serversystem/agents/`（Antigravity 用、`impl-light`＝`flash`、`impl-standard`＝`inherit`、`impl-heavy`＝`pro`）にある（Claude Code 互換の定義も `.claude/agents/` に残してある）。
