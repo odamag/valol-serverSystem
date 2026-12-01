@@ -7,13 +7,15 @@
 
 ## 1. 担当の分け方
 
-| 担当 | モデル | 定義ファイル | 任せるもの |
+| 担当 | Antigravity モデル指定 | 定義ファイル | 任せるもの |
 |---|---|---|---|
-| **メイン** | 会話しているエージェント（Opus） | — | つなぎ目の判断、ユーザーとの共同作業（AWS・Discord・VPS の画面操作、切り替え）、各タスクの確認とコミット・PR、数行で済む軽微な直し |
-| **impl-heavy** | Opus | [`.claude/agents/impl-heavy.md`](../../.claude/agents/impl-heavy.md) | ほかのタスクが前提にする土台、認証（セッション・OAuth）など、間違えると全体や安全性に響くもの |
-| **impl-standard** | Sonnet | [`.claude/agents/impl-standard.md`](../../.claude/agents/impl-standard.md) | 設計書で仕様が決まっている、ふつうの実装とテスト |
-| **impl-light** | Haiku | [`.claude/agents/impl-light.md`](../../.claude/agents/impl-light.md) | 削除・置き換えなど、手順として決まっている軽い作業 |
+| **メイン** | 会話しているエージェント（標準/上位モデル） | — | つなぎ目の判断、ユーザーとの共同作業（AWS・Discord・VPS の画面操作、切り替え）、各タスクの確認とコミット・PR、数行で済む軽微な直し |
+| **impl-heavy** | `Model: "pro"`（上位） | [`.agents/plugins/serversystem/agents/impl-heavy.md`](../../.agents/plugins/serversystem/agents/impl-heavy.md) | ほかのタスクが前提にする土台、認証（セッション・OAuth）など、間違えると全体や安全性に響くもの |
+| **impl-standard** | `Model: "inherit"`（標準） | [`.agents/plugins/serversystem/agents/impl-standard.md`](../../.agents/plugins/serversystem/agents/impl-standard.md) | 設計書で仕様が決まっている、ふつうの実装とテスト |
+| **impl-light** | `Model: "flash"`（軽量） | [`.agents/plugins/serversystem/agents/impl-light.md`](../../.agents/plugins/serversystem/agents/impl-light.md) | 削除・置き換えなど、手順として決まっている軽い作業 |
 | **ユーザー** | — | — | お金・アカウント・秘密情報が絡む操作（ドメインの購入、Lightsail の作成、シークレットの入力、PR のマージ、ロリポップの解約） |
+
+> Claude Code 互換の定義は `.claude/agents/` にも残してある。
 
 決め方:
 - **迷ったら 1 つ上のモデルにする。** やり直しのほうが高くつくため。
@@ -70,22 +72,22 @@ W5 段階3:  [T17 standard]                              → PR（マージは T
 W6 段階4:  [T19 light] → [T20 standard]               → PR → T21
 ```
 
-- **Rust のタスクを並べるときは、`isolation: "worktree"` で起動する。** 同じクレートなので、同じ作業ツリーで並べると、片方の書きかけのコードがもう片方の `cargo test` を壊すため。メインが終わった順に取り込む。T09 でつなぎ目と依存クレートを全部用意してあるので、`Cargo.toml`・`state.rs`・`routes/mod.rs` はぶつからない。
-- フロントやデプロイのタスク（T01/T02、T05/T07）は触るファイルが重ならないので、同じ作業ツリーでよい。
+- **Rust のタスクを並べるときは、`Workspace: "share"` で起動する。** 同じクレートなので、同じ作業ツリーで並べると、片方の書きかけのコードがもう片方の `cargo test` を壊すため。メインが終わった順に取り込む。T09 でつなぎ目と依存クレートを全部用意してあるので、`Cargo.toml`・`state.rs`・`routes/mod.rs` はぶつからない。
+- フロントやデプロイのタスク（T01/T02、T05/T07）は触るファイルが重ならないので、同じ作業ツリー（`Workspace: "inherit"`）でよい。
 - 使用量に余裕がないときは、並べずに 1 つずつ流す（順番は表のとおり）。
 
 ## 4. メインの進め方（1 タスクごと）
 
-1. `main` から作業用ブランチを切る（`claude/renewal-w<番号>` など。ウェーブが終わったら PR にして消す。長く残さない）。
-2. このファイルの「プロンプト」をそのまま渡して、`Agent` を `subagent_type: "<担当>"` で起動する。モデルはエージェントの定義で決まる。
+1. `main` から作業用ブランチを切る（`agy/renewal-w<番号>` など。ウェーブが終わったら PR にして消す。長く残さない）。
+2. このファイルの「プロンプト」をそのまま渡して、`invoke_subagent` を `TypeName: "<担当>"`、表の `Model` 指定で起動する（手順はスキル `renewal-workflow` も参照）。
 3. 報告を読み、差分を設計書と見比べる。特に「変えてよいファイル」以外を触っていないか、つなぎ目を変えていないかを見る。
 4. 完了の条件のコマンドを、メインがもう一度流す。
-5. 小さな直しはメインが入れる。大きな直しは、同じエージェントに `SendMessage` で頼む（文脈が残っているので安い）。
+5. 小さな直しはメインが入れる。大きな直しは、同じエージェントの `conversationId` に `send_message` で頼む（文脈が残っているので安い）。
 6. **1 タスク = 1 コミット**。コミットのメッセージにタスクの ID を入れる（例: `T10: LoL 戦績を Rust に移す`）。
 7. ウェーブの終わりに PR を作る。**マージはユーザー**。
 8. 設計書と違うことになったら、メインが設計書（10〜12・このファイル）を先に直す。
 
-> `.claude/agents/` のエージェントは、Claude Code のセッションを始めたときに読み込まれる。このファイルを追加したセッションでは見えないことがあるので、**実装は新しいセッションで始める**。
+> `.agents/plugins/serversystem/` のエージェントやスキルはワークスペースプラグインとして読み込まれる。プラグインを追加・変更した直後に認識されない場合は、新しい会話を開始する。
 
 ---
 
@@ -304,7 +306,7 @@ W6 段階4:  [T19 light] → [T20 standard]               → PR → T21
 ```text
 担当: T20 README と設計書を新しい構成に合わせて直す
 読むもの: README.md、document/renewal/README.md、document/renewal/10_architecture.md の §1・§2・§6.2、document/renewal/11_vps_operations.md の §6、deploy/README.md。document/ 直下のファイル一覧。
-変えてよいファイル: README.md、document/renewal/README.md、document/arena_design.md・document/database_design.md（削除）、.claude/setting.json（PHP の設定ファイルの deny の行を消す）
+変えてよいファイル: README.md、document/renewal/README.md、document/arena_design.md・document/database_design.md（削除）、.claude/setting.json（PHP の設定ファイルの deny の行を消す）、.agents/plugins/serversystem/scripts/guard-secrets.mjs・.agents/plugins/serversystem/rules/AGENTS.md（PHP の設定ファイルの保護対象を消す）
 やること:
 - README.md を、今の構成（frontend/・games/・server/・aws/・deploy/）、開発のしかた（cargo run と npm run dev）、デプロイのしかた（main へのマージ、activate での戻し方）に書き直す。日本語で平易に。
 - 捨てた機能の設計書（arena_design.md、database_design.md）を消す。

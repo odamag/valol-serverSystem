@@ -1,0 +1,6 @@
+{
+  "name": "serversystem",
+  "displayName": "serverSystem",
+  "version": "1.0.0",
+  "description": "serverSystem リニューアル用の実装エージェント・ルール・スキル・機密保護フック。"
+}
