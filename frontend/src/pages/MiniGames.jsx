@@ -20,6 +20,13 @@ const games = [
     description: 'アイテムとブーストで最後まで逆転できるカートレース。最大8人でP2P対戦、ボットとの練習も。',
     tag: '2〜8プレイヤー',
   },
+  {
+    href: '/games/pinball/',
+    icon: '🚀',
+    title: 'スペースピンボール',
+    description: 'Windows XP時代の3Dピンボールを再現！ミッション達成と階級昇格を目指し、アーケード3文字ランキングで競おう。',
+    tag: '1プレイヤー / ランキング',
+  },
 ]
 
 export default function MiniGames() {

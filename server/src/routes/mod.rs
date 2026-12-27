@@ -25,6 +25,8 @@
 //! | POST   /api/v1/servers/{target}/start     | servers::start            | **SitePass（必ず）** | -  |
 //! | POST   /api/v1/servers/{target}/stop      | servers::stop             | **SitePass（必ず）** | -  |
 //! | GET    /api/v1/lol/streak                 | lol::streak               | ミドル     | -        |
+//! | GET    /api/v1/pinball/scores             | pinball::list             | ミドル     | -        |
+//! | POST   /api/v1/pinball/scores             | pinball::create           | ミドル     | MaybeUser |
 //! | *      /api/v1/running/{*rest}            | running::relay            | ミドル     | CurrentUser |
 //!
 //! - 「ミドル」= 上の 4 のミドルウェアで確かめる（`APP_SITE_GATE_ENABLED=false` の間は確かめない）。
@@ -36,6 +38,7 @@ pub mod auth;
 pub mod health;
 pub mod lol;
 pub mod me;
+pub mod pinball;
 pub mod running;
 pub mod servers;
 pub mod site;
@@ -83,6 +86,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/servers/{target}/stop", post(servers::stop))
         // LoL 戦績
         .route("/api/v1/lol/streak", get(lol::streak))
+        // ピンボールランキング
+        .route(
+            "/api/v1/pinball/scores",
+            get(pinball::list).post(pinball::create),
+        )
         // ランニング（ホワイトリストはハンドラで確かめる）
         .route("/api/v1/running/{*rest}", any(running::relay))
         .fallback(not_found)

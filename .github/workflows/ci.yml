@@ -54,6 +54,10 @@ jobs:
         working-directory: games/race
         run: npm test
 
+      - name: Test games/pinball
+        working-directory: games/pinball
+        run: npm test
+
   server:
     name: Rust(server/)の検査とテスト
     runs-on: ubuntu-latest

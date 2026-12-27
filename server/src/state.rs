@@ -23,6 +23,10 @@ use crate::services::running_relay::RunningRelay;
 pub const SITE_LOGIN_MAX_FAILURES: u32 = 10;
 pub const SITE_LOGIN_WINDOW_SECS: i64 = 600;
 
+/// ピンボールのスコア登録の上限（IP ごとに 10 分で 30 回）
+pub const PINBALL_SCORE_MAX_SUBMISSIONS: u32 = 30;
+pub const PINBALL_SCORE_WINDOW_SECS: i64 = 600;
+
 /// 外部 API を呼ぶときのタイムアウト（ランニングの中継は設定で別に決める）
 pub const HTTP_TIMEOUT_SECS: u64 = 10;
 
@@ -34,6 +38,7 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub clock: Arc<dyn Clock>,
     pub site_login_limiter: Arc<RateLimiter>,
+    pub pinball_score_limiter: Arc<RateLimiter>,
     pub game_servers: Arc<GameServerService>,
     pub lol: Arc<LolStreakService>,
     pub running: Arc<RunningRelay>,
@@ -57,6 +62,10 @@ impl AppState {
             site_login_limiter: Arc::new(RateLimiter::new(
                 SITE_LOGIN_MAX_FAILURES,
                 SITE_LOGIN_WINDOW_SECS,
+            )),
+            pinball_score_limiter: Arc::new(RateLimiter::new(
+                PINBALL_SCORE_MAX_SUBMISSIONS,
+                PINBALL_SCORE_WINDOW_SECS,
             )),
             game_servers: Arc::new(GameServerService::new(game_backend, &config)),
             lol: Arc::new(LolStreakService::new(http.clone(), &config)),
