@@ -43,12 +43,17 @@ impl RateLimiter {
 
     /// この IP の失敗を 1 回記録する
     pub fn record_failure(&self, ip: &str, now: i64) {
+        self.record(ip, now);
+    }
+
+    /// 指定キーのイベントを 1 回記録する（失敗回数・投稿回数どちらの制限にも使う）
+    pub fn record(&self, key: &str, now: i64) {
         let mut map = self.lock();
         if map.len() >= PRUNE_THRESHOLD {
             let window = self.window_secs;
             map.retain(|_, times| times.back().is_some_and(|&t| t > now - window));
         }
-        let times = map.entry(ip.to_owned()).or_default();
+        let times = map.entry(key.to_owned()).or_default();
         while times.front().is_some_and(|&t| t <= now - self.window_secs) {
             times.pop_front();
         }

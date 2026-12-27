@@ -96,6 +96,8 @@ async fn gate_enabled_rejects_requests_without_site_pass() {
         ("GET", "/api/v1/servers"),
         ("GET", "/api/v1/auth/status"),
         ("GET", "/api/v1/lol/streak"),
+        ("GET", "/api/v1/pinball/scores"),
+        ("POST", "/api/v1/pinball/scores"),
         ("GET", "/api/v1/running/settings"),
         ("DELETE", "/api/v1/me"),
         // 表に無いパスも、合言葉が無ければ 404 より先に 401
@@ -231,6 +233,8 @@ async fn placeholder_routes_are_registered() {
         ("POST", "/api/v1/servers/minecraft/start"),
         ("POST", "/api/v1/servers/minecraft/stop"),
         ("GET", "/api/v1/lol/streak"),
+        ("GET", "/api/v1/pinball/scores"),
+        ("POST", "/api/v1/pinball/scores"),
         ("GET", "/api/v1/running/settings"),
         (
             "PATCH",

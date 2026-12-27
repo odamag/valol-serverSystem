@@ -99,7 +99,16 @@ mod tests {
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(tables, ["sessions", "site_passes", "users"]);
+        assert_eq!(
+            tables,
+            [
+                "pinball_scores",
+                "sessions",
+                "site_passes",
+                "sqlite_sequence",
+                "users"
+            ]
+        );
         pool.close().await;
     }
 }
