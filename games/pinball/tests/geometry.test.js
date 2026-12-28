@@ -70,3 +70,22 @@ test('ランプ高さ補間が入口0・中間ピーク・出口0に近い', () 
   assert.ok(table.rampHeightAt(mid.x, mid.y) > 35);
   assert.ok(table.rampHeightAt(end.x, end.y) < 5);
 });
+
+test('左端ディフレクター先端と燃料仕切り・ワームホール0の間に十分な隙間がある', () => {
+  const tip = table.leftDeflector[1];
+  assert.deepEqual(tip, { x: 58, y: 524 });
+
+  const fuelDivider = table.walls.find((w) => w.kind === 'lane_divider' && w.ax === 70);
+  assert.ok(fuelDivider);
+  const fuelGap = distToSegment(
+    tip,
+    { x: fuelDivider.ax, y: fuelDivider.ay },
+    { x: fuelDivider.bx, y: fuelDivider.by },
+  );
+  assert.ok(fuelGap >= BALL_DIAM + 16, `fuelGap=${fuelGap.toFixed(1)}`);
+
+  const wh0 = table.holes.find((h) => h.id === 'wormhole_0');
+  assert.ok(wh0);
+  const whGap = Math.hypot(wh0.x - tip.x, wh0.y - tip.y) - wh0.r;
+  assert.ok(whGap >= BALL_DIAM + 16, `whGap=${whGap.toFixed(1)}`);
+});

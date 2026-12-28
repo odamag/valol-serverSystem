@@ -316,6 +316,87 @@ html, body {
   text-overflow: ellipsis;
 }
 
+/* Launch Power card */
+.plunger-card {
+  padding: 8px 12px;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.plunger-card[data-ready="true"] {
+  border-color: var(--accent-gold);
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.plunger-card-head {
+  margin-bottom: 4px;
+}
+
+.plunger-pct {
+  font-family: 'Courier New', monospace;
+  font-size: 0.78rem;
+  font-weight: 900;
+  color: var(--accent-gold);
+}
+
+.plunger-inline-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.plunger-track {
+  position: relative;
+  height: 12px;
+}
+
+.plunger-skill-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 30%;
+  width: 35%;
+  background: rgba(250, 204, 21, 0.24);
+  border-left: 1px dashed rgba(250, 204, 21, 0.8);
+  border-right: 1px dashed rgba(250, 204, 21, 0.8);
+  pointer-events: none;
+}
+
+.plunger-fill {
+  position: relative;
+  background: linear-gradient(90deg, #0284c7, #38bdf8);
+  transition: none;
+}
+
+.plunger-fill[data-zone="skill"] {
+  background: linear-gradient(90deg, #f59e0b, #fef08a);
+}
+
+.plunger-fill[data-zone="high"] {
+  background: linear-gradient(90deg, #f97316, #ef4444);
+}
+
+.btn-plunger-hold {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--accent-gold);
+  background: linear-gradient(180deg, #f59e0b 0%, #b45309 100%);
+  color: #fff;
+  font-size: 0.74rem;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: none;
+}
+
+.btn-plunger-hold:disabled {
+  opacity: 0.4;
+  border-color: #334155;
+  background: #1e293b;
+  cursor: not-allowed;
+}
+
 /* Mission & Fuel */
 .card-head {
   display: flex;
@@ -853,34 +934,74 @@ html, body {
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
+    justify-content: space-between;
     position: absolute;
-    right: 10px;
-    bottom: 12px;
+    right: 8px;
+    bottom: 44px;
     z-index: 14;
-    width: 56px;
-    height: 76px;
-    border-radius: 12px;
-    border: 2px solid rgba(148, 163, 184, 0.45);
-    background: rgba(15, 23, 42, 0.75);
+    width: 60px;
+    height: 152px;
+    padding: 8px 4px;
+    border-radius: 14px;
+    border: 2px solid rgba(148, 163, 184, 0.5);
+    background: rgba(2, 6, 23, 0.84);
     color: #cbd5e1;
     touch-action: none;
+    overflow: hidden;
   }
 
   .mobile-plunger-zone[data-ready="true"] {
     border-color: var(--accent-gold);
     color: var(--accent-gold);
-    box-shadow: 0 0 16px rgba(250, 204, 21, 0.5);
+    box-shadow: 0 0 18px rgba(250, 204, 21, 0.45);
+  }
+
+  .plunger-zone-skill-band {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 30%;
+    height: 35%;
+    background: rgba(250, 204, 21, 0.16);
+    border-top: 1px dashed rgba(250, 204, 21, 0.7);
+    border-bottom: 1px dashed rgba(250, 204, 21, 0.7);
+    pointer-events: none;
+  }
+
+  .plunger-zone-fill {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 0%;
+    background: linear-gradient(180deg, #38bdf8, #0284c7);
+    opacity: 0.72;
+    pointer-events: none;
+  }
+
+  .plunger-zone-fill[data-zone="skill"] {
+    background: linear-gradient(180deg, #fef08a, #f59e0b);
+  }
+
+  .plunger-zone-fill[data-zone="high"] {
+    background: linear-gradient(180deg, #fb7185, #dc2626);
   }
 
   .plunger-label {
-    font-size: 0.66rem;
+    position: relative;
+    z-index: 1;
+    font-family: 'Courier New', monospace;
+    font-size: 0.76rem;
     font-weight: 900;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.06em;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
   }
 
   .plunger-arrow {
-    font-size: 1rem;
-    margin-top: 4px;
+    position: relative;
+    z-index: 1;
+    font-size: 0.85rem;
+    letter-spacing: 2px;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
   }
 }

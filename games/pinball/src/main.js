@@ -73,6 +73,7 @@ engine.onEvent((ev) => {
 input = createInputController({
   canvas,
   plungerZone: document.getElementById('mobile-plunger-zone'),
+  desktopPlungerBtn: document.getElementById('desktop-plunger-btn'),
   nudgeLeftBtn: document.getElementById('nudge-left-btn'),
   nudgeRightBtn: document.getElementById('nudge-right-btn'),
   onFirstGesture: () => sound.unlock(),
@@ -91,6 +92,7 @@ input = createInputController({
   },
   isModalOpen: () => leaderboard.isAnyOpen(),
   isBallWaitingLaunch: () => engine.getSnapshot().ballWaitingLaunch,
+  getPlungerCharge: () => engine.getSnapshot().plungerCharge,
 });
 
 // UI ボタン結線

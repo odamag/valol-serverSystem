@@ -28,6 +28,12 @@ export function createHud() {
     top5List: document.getElementById('hud-top5-list'),
     sourceBadge: document.getElementById('leaderboard-source-badge'),
     plungerZone: document.getElementById('mobile-plunger-zone'),
+    plungerZoneFill: document.getElementById('plunger-zone-fill'),
+    plungerZonePct: document.getElementById('plunger-zone-pct'),
+    desktopPlungerCard: document.getElementById('hud-plunger-card'),
+    desktopPlungerFill: document.getElementById('hud-plunger-fill'),
+    desktopPlungerPct: document.getElementById('hud-plunger-pct'),
+    desktopPlungerBtn: document.getElementById('desktop-plunger-btn'),
     statusOverlay: document.getElementById('table-overlay'),
     overlayTitle: document.getElementById('overlay-title'),
     overlaySub: document.getElementById('overlay-sub'),
@@ -95,7 +101,7 @@ export function createHud() {
     const subMsg = snap.dmd
       ? snap.dmd.subText
       : snap.ballWaitingLaunch
-        ? 'HOLD SPACE / DRAG PLUNGER'
+        ? 'HOLD / DRAG TO SET POWER'
         : snap.mission.active
           ? `${snap.mission.progress} / ${snap.mission.goal} ${snap.mission.activeLabel}`
           : snap.mission.armed
@@ -151,9 +157,33 @@ export function createHud() {
     }
     if (el.hyperCount) el.hyperCount.textContent = `${snap.hyperspaceCount}`;
 
-    // スマホプランジャーボタンの強調
+    // プランジャーパワー表示（スマホ縦トラック & PC 右パネル）
+    const plungerReady = snap.ballWaitingLaunch && snap.phase === 'playing';
+    const powerPct = Math.round(snap.plungerCharge * 100);
+    const powerZone = powerPct > 72 ? 'high' : powerPct >= 30 ? 'skill' : 'low';
     if (el.plungerZone) {
-      el.plungerZone.dataset.ready = snap.ballWaitingLaunch && snap.phase === 'playing' ? 'true' : 'false';
+      el.plungerZone.dataset.ready = plungerReady ? 'true' : 'false';
+      el.plungerZone.dataset.pulling = snap.plungerPulling ? 'true' : 'false';
+    }
+    if (el.plungerZoneFill) {
+      el.plungerZoneFill.style.height = `${powerPct}%`;
+      el.plungerZoneFill.dataset.zone = powerZone;
+    }
+    if (el.plungerZonePct) {
+      el.plungerZonePct.textContent = snap.plungerPulling || powerPct > 0 ? `${powerPct}%` : 'PULL';
+    }
+    if (el.desktopPlungerCard) {
+      el.desktopPlungerCard.dataset.ready = plungerReady ? 'true' : 'false';
+    }
+    if (el.desktopPlungerFill) {
+      el.desktopPlungerFill.style.width = `${powerPct}%`;
+      el.desktopPlungerFill.dataset.zone = powerZone;
+    }
+    if (el.desktopPlungerPct) {
+      el.desktopPlungerPct.textContent = `${powerPct}%`;
+    }
+    if (el.desktopPlungerBtn) {
+      el.desktopPlungerBtn.disabled = !plungerReady;
     }
 
     // タイトル / ポーズオーバーレイ

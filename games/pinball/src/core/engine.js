@@ -88,6 +88,7 @@ export function createPinballEngine(opts = {}) {
     state.balls = [ball];
     state.plungerCharge = 0;
     state.plungerPulling = false;
+    state.plungerDir = 1;
     state.skillShotLane = rng.int(3);
     state.skillShotTimer = 0;
     state.fieldMultiplier = 1;
@@ -365,7 +366,7 @@ export function createPinballEngine(opts = {}) {
   function launchPlungerBall(charge) {
     const ball = state.balls.find((b) => b.inPlunger && !b.launched);
     if (!ball) return false;
-    const power = Math.max(0.08, Math.min(1, charge));
+    const power = Math.max(0.05, Math.min(1, charge));
     const speed =
       cfg.plunger.minLaunchSpeed +
       (cfg.plunger.maxLaunchSpeed - cfg.plunger.minLaunchSpeed) * power +
@@ -375,6 +376,7 @@ export function createPinballEngine(opts = {}) {
     ball.vx = rng.range(-8, 8);
     state.plungerCharge = 0;
     state.plungerPulling = false;
+    state.plungerDir = 1;
     emit({ type: 'plunger_launch', power, speed });
     return true;
   }
@@ -489,23 +491,31 @@ export function createPinballEngine(opts = {}) {
     state.prevNudgeRight = !!input.nudgeRight;
     state.prevNudgeUp = !!input.nudgeUp;
 
-    // プランジャー操作（キーボード長押し or タッチドラッグ）
+    // プランジャー操作（キーボード/ボタン長押し往復 or タッチ上下ドラッグ）
     const waitingBall = state.balls.find((b) => b.inPlunger && !b.launched);
     if (waitingBall) {
       const manual = typeof input.plungerManualCharge === 'number' ? input.plungerManualCharge : null;
       if (manual !== null) {
         if (manual > 0.02) {
           state.plungerPulling = true;
-          state.plungerCharge = Math.max(0, Math.min(1, manual));
+          state.plungerCharge = Math.max(0.05, Math.min(1, manual));
         } else if (state.plungerPulling) {
           launchPlungerBall(state.plungerCharge);
         }
       } else if (input.plungerHeld) {
         if (!state.plungerPulling) {
           state.plungerPulling = true;
+          state.plungerDir = 1;
           emit({ type: 'plunger_pull' });
         }
-        state.plungerCharge = Math.min(1, state.plungerCharge + dt / cfg.plunger.maxChargeSec);
+        state.plungerCharge += state.plungerDir * (dt / cfg.plunger.maxChargeSec);
+        if (state.plungerCharge >= 1) {
+          state.plungerCharge = 1;
+          state.plungerDir = -1;
+        } else if (state.plungerDir < 0 && state.plungerCharge <= cfg.plunger.minOscillateCharge) {
+          state.plungerCharge = cfg.plunger.minOscillateCharge;
+          state.plungerDir = 1;
+        }
       } else if (state.plungerPulling) {
         launchPlungerBall(state.plungerCharge);
       }
@@ -577,6 +587,7 @@ export function createPinballEngine(opts = {}) {
       tiltWarning: state.tiltWarning,
       tilted: state.tilted,
       plungerCharge: state.plungerCharge,
+      plungerPulling: state.plungerPulling,
       ballWaitingLaunch: state.balls.some((b) => b.inPlunger && !b.launched),
       skillShotLane: state.skillShotLane,
       skillShotActive: state.skillShotTimer > 0,
@@ -647,6 +658,7 @@ function createEmptyState(cfg) {
     nudgeCooldown: 0,
     plungerCharge: 0,
     plungerPulling: false,
+    plungerDir: 1,
     skillShotLane: 0,
     skillShotTimer: 0,
     playTimeSec: 0,

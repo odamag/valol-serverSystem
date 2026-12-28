@@ -30,11 +30,13 @@
       <button type="button" class="nudge-btn nudge-left" id="nudge-left-btn" aria-label="左へ揺らす">← 揺</button>
       <button type="button" class="nudge-btn nudge-right" id="nudge-right-btn" aria-label="右へ揺らす">揺 →</button>
 
-      <!-- 右下プランジャードラッグゾーン（タッチ用） -->
-      <button type="button" class="mobile-plunger-zone" id="mobile-plunger-zone" aria-label="下に引いて離すと発射">
-        <span class="plunger-label">PULL</span>
-        <span class="plunger-arrow">▼</span>
-      </button>
+      <!-- 右下プランジャーゲージ（長押し往復 / 上下ドラッグ両対応） -->
+      <div class="mobile-plunger-zone" id="mobile-plunger-zone" role="slider" aria-label="長押しまたは上下ドラッグで発射の強さを調整" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div class="plunger-zone-skill-band" aria-hidden="true"></div>
+        <div class="plunger-zone-fill" id="plunger-zone-fill" data-zone="low"></div>
+        <span class="plunger-label" id="plunger-zone-pct">PULL</span>
+        <span class="plunger-arrow">▲▼</span>
+      </div>
 
       <!-- タイトル / ポーズオーバーレイ -->
       <div class="table-overlay" id="table-overlay">
@@ -46,7 +48,7 @@
           <div class="overlay-hints">
             <span>Z / ← : 左フリッパー</span>
             <span>/ / → : 右フリッパー</span>
-            <span>Space : プランジャー</span>
+            <span>Space / PULL : 長押し・ドラッグで強さ調整</span>
           </div>
         </div>
       </div>
@@ -92,7 +94,22 @@
       <!-- ドットマトリクスディスプレイ -->
       <section class="dmd-screen">
         <div class="dmd-main" id="dmd-main">READY FOR LAUNCH</div>
-        <div class="dmd-sub" id="dmd-sub">HOLD SPACE / DRAG PLUNGER</div>
+        <div class="dmd-sub" id="dmd-sub">HOLD / DRAG TO SET POWER</div>
+      </section>
+
+      <!-- 発射パワーゲージ & マウス/長押し操作ボタン -->
+      <section class="xp-card plunger-card" id="hud-plunger-card" data-ready="false">
+        <div class="card-head plunger-card-head">
+          <span>LAUNCH POWER</span>
+          <span class="plunger-pct" id="hud-plunger-pct">0%</span>
+        </div>
+        <div class="plunger-inline-row">
+          <div class="meter-track plunger-track">
+            <div class="plunger-skill-band" aria-hidden="true"></div>
+            <div class="meter-fill plunger-fill" id="hud-plunger-fill" data-zone="low" style="width:0%"></div>
+          </div>
+          <button type="button" class="btn-plunger-hold" id="desktop-plunger-btn" disabled>🚀 PULL</button>
+        </div>
       </section>
 
       <!-- ミッション & 燃料 -->
@@ -221,7 +238,7 @@
         <ul>
           <li><strong>Z / ← / A / 左Shift</strong>: 左フリッパー（＋左レーンチェンジ）</li>
           <li><strong>/ / → / D / 右Shift</strong>: 右フリッパー（＋右レーンチェンジ）</li>
-          <li><strong>Space / ↓ / Enter</strong>: プランジャー（長押しで引いて離すと発射）</li>
+          <li><strong>Space / ↓ / Enter</strong>: プランジャー（長押しでゲージ往復、離して発射。右パネルの PULL ボタンでも調整可）</li>
           <li><strong>X / . / ↑</strong>: 台揺らし（左・右・上 / やりすぎると TILT）</li>
           <li><strong>P / Esc</strong>: ポーズ　／　<strong>M</strong>: ミュート切替</li>
         </ul>
@@ -230,7 +247,7 @@
         <h3>スマホ・タブレット</h3>
         <ul>
           <li>画面の<strong>左半分タップ</strong>＝左フリッパー、<strong>右半分タップ</strong>＝右フリッパー（同時押し対応）</li>
-          <li>ボール待機中に右下の<strong>PULL ボタン（またはプランジャー付近）を下ドラッグ</strong>して離すと発射</li>
+          <li>ボール待機中に右下の<strong>PULL ゲージを長押し（往復）または上下ドラッグ</strong>して離すと強さを変えて発射</li>
         </ul>
       </div>
       <div class="help-section">
