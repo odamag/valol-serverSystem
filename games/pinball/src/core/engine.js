@@ -74,6 +74,7 @@ export function createPinballEngine(opts = {}) {
       holdHoleId: null,
       holdTimer: 0,
       reenterCooldown: extra.reenterCooldown ?? 0,
+      kickbackPassTimer: 0,
       stuckTimer: 0,
       sensorState: {},
       trail: [],
@@ -222,8 +223,11 @@ export function createPinballEngine(opts = {}) {
         if (state.dropTargetsActive.every((a) => !a)) {
           addScore(cfg.dropTarget.bankClearBonus, true, 'BANK CLEAR', { x: 515, y: 485 });
           refillFuel(state, cfg.fuel.max, cfg, emitGameEvent);
+          const litKickback = !state.kickbackActive;
+          state.kickbackActive = true;
+          if (litKickback) emit({ type: 'kickback_lit' });
           state.dropRespawnTimer = cfg.dropTarget.respawnDelaySec;
-          pushDmd('TARGETS CLEARED!', 'FUEL FULL +15K', 2.4, 2);
+          pushDmd('TARGETS CLEARED!', 'FUEL FULL + KICKBACK', 2.4, 2);
           emit({ type: 'drop_bank_clear' });
         }
         break;

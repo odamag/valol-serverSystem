@@ -43,14 +43,17 @@ test('燃料消費・燃料レーン補給・燃料切れミッション中断�
   assert.ok(events.some((e) => e.type === 'mission_aborted'));
 });
 
-test('ドロップターゲット全消しで燃料全回復＆ボーナス加点される', () => {
-  const { engine, state } = createActiveEngine();
+test('ドロップターゲット全消しで燃料全回復＆ボーナス加点＆キックバック再点灯される', () => {
+  const { engine, state, events } = createActiveEngine();
   state.fuel = 20;
+  state.kickbackActive = false;
   for (let i = 0; i < 3; i++) {
     state.dropTargetsActive[i] = false;
     engine._emitPhysicsEvent({ type: 'drop_target', id: `drop_${i}`, index: i, x: 529, y: 450 });
   }
   assert.equal(state.fuel, engine.config.fuel.max);
+  assert.equal(state.kickbackActive, true);
+  assert.ok(events.some((e) => e.type === 'kickback_lit'));
   assert.ok(state.score >= 19_500);
 });
 

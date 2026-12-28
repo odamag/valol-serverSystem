@@ -201,3 +201,121 @@ test('プランジャー内で失速して底へ戻ったボールは詰まら�
   assert.equal(snap.balls[0].y, engine.config.plunger.restY);
   assert.equal(snap.balls[0].vy, 0);
 });
+
+test('アウトレーン落下率が45%以下かつ詰まりが極小である（60シード回帰テスト）', () => {
+  let leftOut = 0;
+  let rightOut = 0;
+  let total = 0;
+  let stuckCount = 0;
+  for (let seed = 1; seed <= 60; seed++) {
+    let stuck = false;
+    const e = createPinballEngine({
+      seed,
+      onEvent: (ev) => {
+        if (ev.type === 'anti_stuck') stuck = true;
+      },
+    });
+    e.startNewGame(seed);
+    const st = e._getState();
+    st.ballSaveTimer = 0;
+    st.kickbackActive = false;
+    const charge = 0.15 + ((seed * 37) % 85) / 100;
+    e.step(1 / 60, { plungerManualCharge: charge });
+    e.step(1 / 60, { plungerManualCharge: null });
+    let lastXAt800 = null;
+    for (let i = 0; i < 900; i++) {
+      const b = e.getSnapshot().balls[0];
+      if (!b) break;
+      if (b.y > 740 && b.y < 820) lastXAt800 = b.x;
+      const lf = b.x > 160 && b.x < 265 && b.y > 815 && b.y < 900;
+      const rf = b.x > 293 && b.x < 398 && b.y > 815 && b.y < 900;
+      e.step(1 / 60, { leftFlipper: lf, rightFlipper: rf });
+      if (e.getSnapshot().ballNumber > 1) {
+        total += 1;
+        if (lastXAt800 !== null && lastXAt800 < 55) leftOut += 1;
+        else if (lastXAt800 !== null && lastXAt800 > 503) rightOut += 1;
+        break;
+      }
+    }
+    if (stuck) stuckCount += 1;
+  }
+  const outlaneRatio = total > 0 ? (leftOut + rightOut) / total : 0;
+  assert.ok(outlaneRatio <= 0.45, `outlaneRatio=${(outlaneRatio * 100).toFixed(1)}% (${leftOut}+${rightOut}/${total})`);
+  assert.ok(stuckCount <= 1, `stuckCount=${stuckCount}`);
+});
+
+test('アウトレーンは封鎖されておらず斜め入射で通過できる', () => {
+  // 左アウトレーン進入（ガードシールド先端 y=628 とポスト y=672 の間を狙う）
+  const eL = createPinballEngine({ seed: 21 });
+  eL.startNewGame(21);
+  const bL = eL._getState().balls[0];
+  bL.inPlunger = false;
+  bL.launched = true;
+  bL.x = 72;
+  bL.y = 650;
+  bL.vx = -450;
+  bL.vy = 20;
+  eL._getState().kickbackActive = false;
+  let enteredLeft = false;
+  for (let i = 0; i < 60; i++) {
+    eL.step(1 / 60, {});
+    const b = eL.getSnapshot().balls[0];
+    if (b && b.x < 55 && b.y > 700 && b.y < 820) {
+      enteredLeft = true;
+      break;
+    }
+  }
+  assert.ok(enteredLeft, 'ball should be able to pass through left outlane mouth');
+
+  // 右アウトレーン進入
+  const eR = createPinballEngine({ seed: 22 });
+  eR.startNewGame(22);
+  const bR = eR._getState().balls[0];
+  bR.inPlunger = false;
+  bR.launched = true;
+  bR.x = 486;
+  bR.y = 650;
+  bR.vx = 450;
+  bR.vy = 20;
+  let enteredRight = false;
+  for (let i = 0; i < 60; i++) {
+    eR.step(1 / 60, {});
+    const b = eR.getSnapshot().balls[0];
+    if (b && b.x > 503 && b.y > 700 && b.y < 820) {
+      enteredRight = true;
+      break;
+    }
+  }
+  assert.ok(enteredRight, 'ball should be able to pass through right outlane mouth');
+});
+
+test('左キックバックはどの横位置からでも打ち返し燃料レーン経由で中央側へ生還させる', () => {
+  for (const startX of [32, 36, 41]) {
+    const events = [];
+    const e = createPinballEngine({ seed: 30, onEvent: (ev) => events.push(ev) });
+    e.startNewGame(30);
+    const st = e._getState();
+    st.ballSaveTimer = 0;
+    st.kickbackActive = true;
+    const b = st.balls[0];
+    b.inPlunger = false;
+    b.launched = true;
+    b.x = startX;
+    b.y = 740;
+    b.vx = 0;
+    b.vy = 180;
+
+    let rescuedCenter = false;
+    for (let i = 0; i < 120; i++) {
+      e.step(1 / 60, {});
+      const cur = e.getSnapshot().balls[0];
+      if (cur && cur.x >= 95 && cur.y < 750) {
+        rescuedCenter = true;
+        break;
+      }
+    }
+    assert.ok(events.some((ev) => ev.type === 'kickback'), `kickback should trigger at x=${startX}`);
+    assert.ok(rescuedCenter, `kickback shot should return to center play at x=${startX}`);
+    assert.equal(e.getSnapshot().ballNumber, 1, `ball should not drain at x=${startX}`);
+  }
+});

@@ -250,6 +250,9 @@ export function stepPhysics(state, table, input, dt, cfg, rng, emitEvent) {
       if (ball.reenterCooldown > 0) {
         ball.reenterCooldown = Math.max(0, ball.reenterCooldown - sdt);
       }
+      if (ball.kickbackPassTimer > 0) {
+        ball.kickbackPassTimer = Math.max(0, ball.kickbackPassTimer - sdt);
+      }
 
       if (ball.held) {
         ball.holdTimer -= sdt;
@@ -315,12 +318,43 @@ export function stepPhysics(state, table, input, dt, cfg, rng, emitEvent) {
 
       // --- layer = 0 (メイン盤面) ---
       for (const wall of table.walls) {
+        if (
+          wall.kind === 'deflector_wall' &&
+          (ball.kickbackPassTimer ?? 0) > 0 &&
+          ball.vy < 0 &&
+          ball.x < 80
+        ) {
+          continue;
+        }
         collideSegment(ball, wall);
       }
 
       // ワンウェイゲート
       for (const gate of table.oneWayGates) {
         collideOneWayGate(ball, gate);
+      }
+
+      // 丸ゴムガードポスト（仕切り上端でボールを弾き返す真円コライダー）
+      if (table.posts) {
+        for (const post of table.posts) {
+          const dx = ball.x - post.x;
+          const dy = ball.y - post.y;
+          const minDist = ball.r + post.r;
+          const distSq = dx * dx + dy * dy;
+          if (distSq < minDist * minDist) {
+            const dist = Math.sqrt(distSq) || 0.001;
+            const nx = dx / dist;
+            const ny = dy / dist;
+            ball.x = post.x + nx * (minDist + 0.2);
+            ball.y = post.y + ny * (minDist + 0.2);
+            const vn = ball.vx * nx + ball.vy * ny;
+            if (vn < 0) {
+              const j = -(1 + post.restitution) * vn;
+              ball.vx += j * nx;
+              ball.vy += j * ny;
+            }
+          }
+        }
       }
 
       // フリッパー
@@ -462,8 +496,10 @@ export function stepPhysics(state, table, input, dt, cfg, rng, emitEvent) {
         const dx = ball.x - kb.x;
         const dy = ball.y - kb.y;
         if (dx * dx + dy * dy <= kb.r * kb.r && ball.vy > -100) {
+          ball.x = kb.launchX ?? 33.5;
           ball.vy = cfg.kickback.launchSpeedY;
           ball.vx = cfg.kickback.launchSpeedX;
+          ball.kickbackPassTimer = cfg.kickback.passSec ?? 0.32;
           state.kickbackActive = false;
           state.kickbackCooldown = cfg.kickback.cooldownSec;
           emitEvent({ type: 'kickback', x: kb.x, y: kb.y });
