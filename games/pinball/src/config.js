@@ -28,10 +28,11 @@ export const PLUNGER = {
   x: 562,
   restY: 905,
   laneTopY: 108,
-  minLaunchSpeed: 1480,
-  maxLaunchSpeed: 2450,
-  maxChargeSec: 1.15,
-  jitterSpeed: 25,
+  minLaunchSpeed: 1310,
+  maxLaunchSpeed: 1660,
+  maxChargeSec: 1.35,
+  minOscillateCharge: 0.12,
+  jitterSpeed: 12,
 };
 
 export const FLIPPER = {

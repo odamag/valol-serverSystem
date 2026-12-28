@@ -513,17 +513,48 @@ export function createRenderer(canvas, table) {
     ctx.fillRect(head.x - 13 * head.s, head.y - 4 * head.s, 26 * head.s, 8 * head.s);
     ctx.strokeRect(head.x - 13 * head.s, head.y - 4 * head.s, 26 * head.s, 8 * head.s);
 
-    // チャージバー
-    if (snap.ballWaitingLaunch && snap.plungerCharge > 0.01) {
-      const barTop = proj.project(x - 18, 860);
-      const barBot = proj.project(x - 18, 940);
+    // チャージバー（ボール待機中は常時フレーム＋スキルショット帯を表示）
+    if (snap.ballWaitingLaunch) {
+      const barTop = proj.project(x - 22, 790);
+      const barBot = proj.project(x - 22, 940);
+      const barW = Math.max(8, 9 * head.s);
       const barH = barBot.y - barTop.y;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
-      ctx.fillRect(barTop.x - 3, barTop.y, 6, barH);
-      const fillH = barH * snap.plungerCharge;
-      ctx.fillStyle =
-        snap.plungerCharge > 0.75 ? '#ef4444' : snap.plungerCharge > 0.4 ? '#facc15' : '#38bdf8';
-      ctx.fillRect(barTop.x - 3, barBot.y - fillH, 6, fillH);
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.88)';
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+      ctx.lineWidth = 1.2;
+      ctx.fillRect(barTop.x - barW / 2, barTop.y, barW, barH);
+      ctx.strokeRect(barTop.x - barW / 2, barTop.y, barW, barH);
+
+      // スキルショット目安帯（30%〜65%）
+      const skillBot = barBot.y - barH * 0.3;
+      const skillTop = barBot.y - barH * 0.65;
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.28)';
+      ctx.fillRect(barTop.x - barW / 2 + 1, skillTop, barW - 2, skillBot - skillTop);
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(barTop.x - barW / 2 - 2, skillTop);
+      ctx.lineTo(barTop.x + barW / 2 + 2, skillTop);
+      ctx.moveTo(barTop.x - barW / 2 - 2, skillBot);
+      ctx.lineTo(barTop.x + barW / 2 + 2, skillBot);
+      ctx.stroke();
+
+      if (snap.plungerCharge > 0.01) {
+        const fillH = barH * snap.plungerCharge;
+        ctx.fillStyle =
+          snap.plungerCharge > 0.72 ? '#ef4444' : snap.plungerCharge >= 0.3 ? '#facc15' : '#38bdf8';
+        ctx.fillRect(barTop.x - barW / 2 + 1, barBot.y - fillH, barW - 2, fillH);
+
+        ctx.font = `900 ${Math.max(10, Math.round(11 * head.s))}px "Courier New", monospace`;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#fef08a';
+        ctx.strokeStyle = 'rgba(2, 6, 23, 0.9)';
+        ctx.lineWidth = 3;
+        const pctLabel = `${Math.round(snap.plungerCharge * 100)}%`;
+        ctx.strokeText(pctLabel, barTop.x - barW / 2 - 5, barBot.y - fillH);
+        ctx.fillText(pctLabel, barTop.x - barW / 2 - 5, barBot.y - fillH);
+      }
     }
     ctx.restore();
   }

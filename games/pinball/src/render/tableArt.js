@@ -252,6 +252,31 @@ export function buildTableArtCache(table, proj, dpr) {
     ctx.stroke();
   }
 
+  // 左端内向き三角ディフレクター本体
+  if (table.leftDeflector && table.leftDeflector.length === 3) {
+    ctx.save();
+    ctx.beginPath();
+    traceProjectedPath(ctx, proj, table.leftDeflector, 0, true);
+    ctx.fillStyle = '#0f172a';
+    ctx.fill();
+    ctx.beginPath();
+    traceProjectedPath(ctx, proj, table.leftDeflector, 10, true);
+    const defGrad = ctx.createLinearGradient(
+      proj.project(18, 524).x,
+      proj.project(18, 524).y,
+      proj.project(58, 524).x,
+      proj.project(58, 524).y,
+    );
+    defGrad.addColorStop(0, '#334155');
+    defGrad.addColorStop(1, '#1e293b');
+    ctx.fillStyle = defGrad;
+    ctx.fill();
+    ctx.lineWidth = 2 * proj.scale;
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // 金属ガイド壁（layer = 0）を厚み付きで描く
   for (const w of table.walls) {
     if (w.kind === 'sling_body') continue;
@@ -297,8 +322,9 @@ export function buildTableArtCache(table, proj, dpr) {
 function drawMetalWall(ctx, proj, w) {
   const isDivider = w.kind === 'lane_divider' || w.kind === 'inlane_divider' || w.kind === 'plunger_divider';
   const isGuide = w.kind === 'inlane_guide';
-  const zTop = isGuide ? 8 : isDivider ? 11 : 12;
-  const baseW = isGuide ? 4.5 : isDivider ? 5.5 : 5;
+  const isDeflector = w.kind === 'deflector_wall';
+  const zTop = isGuide ? 8 : isDeflector ? 10 : isDivider ? 11 : 12;
+  const baseW = isGuide ? 4.5 : isDeflector ? 5.5 : isDivider ? 5.5 : 5;
 
   const a0 = proj.project(w.ax, w.ay, 0);
   const b0 = proj.project(w.bx, w.by, 0);
@@ -323,7 +349,8 @@ function drawMetalWall(ctx, proj, w) {
   ctx.stroke();
 
   // 上面（クロームハイライト）
-  ctx.strokeStyle = w.kind === 'target_bank' ? '#64748b' : isGuide ? '#38bdf8' : '#cbd5e1';
+  ctx.strokeStyle =
+    w.kind === 'target_bank' ? '#64748b' : isGuide || isDeflector ? '#38bdf8' : '#cbd5e1';
   ctx.lineWidth = Math.max(1.5, (baseW - 2) * proj.scale);
   ctx.beginPath();
   ctx.moveTo(a1.x, a1.y);

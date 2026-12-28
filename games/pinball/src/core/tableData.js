@@ -130,8 +130,11 @@ export function buildTableData() {
 
   // 左右外壁・プランジャー仕切り・ドレイン漏斗
   walls.push(
-    // 左外壁 -> ドレイン漏斗 -> 排出シュート
-    seg(18, 215, 18, 822, { restitution: 0.4, kind: 'outer_wall' }),
+    // 左外壁 -> 内向き三角ディフレクター（左端直落ち＆キックバック直上跳ねを中央へ逃がす）-> ドレイン漏斗
+    seg(18, 215, 18, 484, { restitution: 0.4, kind: 'outer_wall' }),
+    seg(18, 484, 58, 524, { restitution: 0.58, kind: 'deflector_wall' }),
+    seg(58, 524, 18, 566, { restitution: 0.55, kind: 'deflector_wall' }),
+    seg(18, 566, 18, 822, { restitution: 0.4, kind: 'outer_wall' }),
     seg(18, 822, 210, 965, { restitution: 0.3, kind: 'drain_wall' }),
     seg(210, 965, 210, 1045, { restitution: 0.25, kind: 'drain_wall' }),
     // 右ドレイン漏斗 -> 排出シュート
@@ -147,7 +150,7 @@ export function buildTableData() {
     seg(376, 118, 376, 178, { restitution: 0.4, kind: 'lane_divider' }),
     seg(430, 118, 430, 178, { restitution: 0.4, kind: 'lane_divider' }),
     // 左中段・燃料レーン仕切り（外壁18〜仕切り70、幅52、中心44）
-    seg(70, 330, 70, 475, { restitution: 0.35, kind: 'lane_divider' }),
+    seg(70, 330, 70, 464, { restitution: 0.35, kind: 'lane_divider' }),
     // 左インレーン/アウトレーン仕切り & フリッパーピボットへ繋がるガイド
     seg(60, 668, 60, 789, { restitution: 0.3, kind: 'inlane_divider' }),
     seg(60, 789, 166, 843, { restitution: 0.18, kind: 'inlane_guide' }),
@@ -304,7 +307,7 @@ export function buildTableData() {
       id: 'wormhole_0',
       kind: 'wormhole',
       index: 0,
-      x: 108,
+      x: 124,
       y: 545,
       r: 17,
       holdSec: 0.5,
@@ -333,6 +336,13 @@ export function buildTableData() {
       ejectTo: 'wormhole_0',
       ejectVel: { x: -290, y: 320 },
     },
+  ];
+
+  // 左端内向き三角ディフレクター描画用ポリゴン
+  const leftDeflector = [
+    { x: 18, y: 484 },
+    { x: 58, y: 524 },
+    { x: 18, y: 566 },
   ];
 
   // ハイパースペース高架ランプ (layer = 1)
@@ -403,6 +413,7 @@ export function buildTableData() {
     centerX: TABLE.centerX,
     arch,
     walls,
+    leftDeflector,
     rampWalls: rampCorridor.walls,
     rampCenterline,
     rampLeftPts: rampCorridor.leftPts,
