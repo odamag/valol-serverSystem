@@ -12,10 +12,13 @@ test('全レーン幅がボール直径に対して十分な余裕を持つ', ()
   assert.ok(s.plungerWidth >= BALL_DIAM + 14, `plungerWidth=${s.plungerWidth}`);
   assert.ok(s.reentryWidth >= BALL_DIAM + 20, `reentryWidth=${s.reentryWidth}`);
   assert.ok(s.fuelWidth >= BALL_DIAM + 20, `fuelWidth=${s.fuelWidth}`);
-  assert.ok(s.leftOutlaneWidth >= BALL_DIAM + 12, `leftOutlaneWidth=${s.leftOutlaneWidth}`);
+  assert.ok(s.leftOutlaneWidth >= BALL_DIAM + 8, `leftOutlaneWidth=${s.leftOutlaneWidth}`);
   assert.ok(s.leftInlaneWidth >= BALL_DIAM + 14, `leftInlaneWidth=${s.leftInlaneWidth}`);
   assert.ok(s.rightInlaneWidth >= BALL_DIAM + 14, `rightInlaneWidth=${s.rightInlaneWidth}`);
-  assert.ok(s.rightOutlaneWidth >= BALL_DIAM + 12, `rightOutlaneWidth=${s.rightOutlaneWidth}`);
+  assert.ok(s.rightOutlaneWidth >= BALL_DIAM + 8, `rightOutlaneWidth=${s.rightOutlaneWidth}`);
+  assert.ok(s.leftOutlaneWidth < s.leftInlaneWidth, 'left outlane should be narrower than inlane');
+  assert.ok(s.rightOutlaneWidth < s.rightInlaneWidth, 'right outlane should be narrower than inlane');
+  assert.ok(s.outlaneMouthClear >= BALL_DIAM + 4, `outlaneMouthClear=${s.outlaneMouthClear}`);
   assert.ok(s.rampWidth >= BALL_DIAM + 16, `rampWidth=${s.rampWidth}`);
 });
 
@@ -71,9 +74,9 @@ test('ランプ高さ補間が入口0・中間ピーク・出口0に近い', () 
   assert.ok(table.rampHeightAt(end.x, end.y) < 5);
 });
 
-test('左端ディフレクター先端と燃料仕切り・ワームホール0の間に十分な隙間がある', () => {
+test('左端ディフレクター・左右アウトレーンシールド先端の周囲に十分な隙間がある', () => {
   const tip = table.leftDeflector[1];
-  assert.deepEqual(tip, { x: 58, y: 524 });
+  assert.deepEqual(tip, { x: 54, y: 514 });
 
   const fuelDivider = table.walls.find((w) => w.kind === 'lane_divider' && w.ax === 70);
   assert.ok(fuelDivider);
@@ -88,4 +91,25 @@ test('左端ディフレクター先端と燃料仕切り・ワームホール0�
   assert.ok(wh0);
   const whGap = Math.hypot(wh0.x - tip.x, wh0.y - tip.y) - wh0.r;
   assert.ok(whGap >= BALL_DIAM + 16, `whGap=${whGap.toFixed(1)}`);
+
+  // 左右アウトレーン・ガードシールド先端 vs 丸ゴムポスト / スリングショット / ワームホール2
+  const leftShieldTip = table.outlaneShields[0][1];
+  const rightShieldTip = table.outlaneShields[1][1];
+  assert.deepEqual(leftShieldTip, { x: 58, y: 628 });
+  assert.deepEqual(rightShieldTip, { x: 500, y: 628 });
+
+  const postL = table.posts[0];
+  const postR = table.posts[1];
+  assert.ok(Math.hypot(postL.x - leftShieldTip.x, postL.y - leftShieldTip.y) - postL.r >= BALL_DIAM + 10);
+  assert.ok(Math.hypot(postR.x - rightShieldTip.x, postR.y - rightShieldTip.y) - postR.r >= BALL_DIAM + 10);
+
+  const slingLTop = table.slingshots[0].pts[0];
+  const slingRTop = table.slingshots[1].pts[0];
+  assert.ok(Math.hypot(slingLTop.x - leftShieldTip.x, slingLTop.y - leftShieldTip.y) >= BALL_DIAM + 10);
+  assert.ok(Math.hypot(slingRTop.x - rightShieldTip.x, slingRTop.y - rightShieldTip.y) >= BALL_DIAM + 10);
+
+  const wh2 = table.holes.find((h) => h.id === 'wormhole_2');
+  assert.ok(wh2);
+  const wh2Gap = Math.hypot(wh2.x - rightShieldTip.x, wh2.y - rightShieldTip.y) - wh2.r;
+  assert.ok(wh2Gap >= BALL_DIAM + 10, `wh2Gap=${wh2Gap.toFixed(1)}`);
 });

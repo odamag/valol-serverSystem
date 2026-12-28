@@ -62,7 +62,7 @@ export const BUMPER = {
 };
 
 export const SLINGSHOT = {
-  minBounceSpeed: 720,
+  minBounceSpeed: 620,
   score: 300,
   cooldownSec: 0.07,
 };
@@ -112,7 +112,8 @@ export const MISSION_HOLE = {
 
 export const KICKBACK = {
   launchSpeedY: -1350,
-  launchSpeedX: 35,
+  launchSpeedX: -10,
+  passSec: 0.32,
   score: 2500,
   cooldownSec: 0.5,
 };

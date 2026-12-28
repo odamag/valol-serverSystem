@@ -236,7 +236,7 @@ export function buildTableArtCache(table, proj, dpr) {
   drawDecal(ctx, proj, 44, 318, 'FUEL', 8.5, '#fb923c');
   drawDecal(ctx, proj, 279, 646, 'SPACE CADET', 13, 'rgba(186,230,253,0.72)');
   drawDecal(ctx, proj, 279, 666, 'COMMAND CONSOLE', 8, 'rgba(148,163,184,0.62)');
-  drawDecal(ctx, proj, 39, 712, 'KICK', 7.5, '#38bdf8');
+  drawVerticalDecal(ctx, proj, 36, 706, 'KICK', 8, '#38bdf8');
   drawDecal(ctx, proj, 279, 954, 'GRAVITY', 8, '#a855f7');
   drawVerticalDecal(ctx, proj, 562, 660, 'LAUNCH', 9, '#94a3b8');
 
@@ -252,27 +252,31 @@ export function buildTableArtCache(table, proj, dpr) {
     ctx.stroke();
   }
 
-  // 左端内向き三角ディフレクター本体
-  if (table.leftDeflector && table.leftDeflector.length === 3) {
+  // 左端内向き三角ディフレクター & 左右アウトレーン・ガードシールド本体
+  const wedges = [];
+  if (table.leftDeflector && table.leftDeflector.length === 3) wedges.push(table.leftDeflector);
+  if (table.outlaneShields) {
+    for (const sh of table.outlaneShields) {
+      if (sh.length === 3) wedges.push(sh);
+    }
+  }
+  for (const poly of wedges) {
     ctx.save();
     ctx.beginPath();
-    traceProjectedPath(ctx, proj, table.leftDeflector, 0, true);
+    traceProjectedPath(ctx, proj, poly, 0, true);
     ctx.fillStyle = '#0f172a';
     ctx.fill();
     ctx.beginPath();
-    traceProjectedPath(ctx, proj, table.leftDeflector, 10, true);
-    const defGrad = ctx.createLinearGradient(
-      proj.project(18, 524).x,
-      proj.project(18, 524).y,
-      proj.project(58, 524).x,
-      proj.project(58, 524).y,
-    );
+    traceProjectedPath(ctx, proj, poly, 10, true);
+    const baseP = proj.project(poly[0].x, poly[1].y);
+    const tipP = proj.project(poly[1].x, poly[1].y);
+    const defGrad = ctx.createLinearGradient(baseP.x, baseP.y, tipP.x, tipP.y);
     defGrad.addColorStop(0, '#334155');
     defGrad.addColorStop(1, '#1e293b');
     ctx.fillStyle = defGrad;
     ctx.fill();
     ctx.lineWidth = 2 * proj.scale;
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.78)';
     ctx.stroke();
     ctx.restore();
   }
@@ -281,6 +285,40 @@ export function buildTableArtCache(table, proj, dpr) {
   for (const w of table.walls) {
     if (w.kind === 'sling_body') continue;
     drawMetalWall(ctx, proj, w);
+  }
+
+  // 丸ゴムガードポスト（仕切り上端の立体キャップ）
+  if (table.posts) {
+    for (const post of table.posts) {
+      const p0 = proj.project(post.x, post.y, 0);
+      const p1 = proj.project(post.x, post.y, 11);
+      const r0 = post.r * p0.s;
+      const r1 = post.r * p1.s;
+      ctx.save();
+      // 落とし影
+      ctx.beginPath();
+      ctx.arc(p0.x, p0.y + 2 * p0.s, r0 * 1.15, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+      ctx.fill();
+      // ゴムリング側面
+      ctx.beginPath();
+      ctx.arc(p0.x, p0.y, r0, 0, Math.PI * 2);
+      ctx.fillStyle = '#0284c7';
+      ctx.fill();
+      // 上面ゴム＆金属キャップ
+      ctx.beginPath();
+      ctx.arc(p1.x, p1.y, r1, 0, Math.PI * 2);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fill();
+      ctx.lineWidth = 1.6 * p1.s;
+      ctx.strokeStyle = '#f8fafc';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(p1.x, p1.y, r1 * 0.45, 0, Math.PI * 2);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fill();
+      ctx.restore();
+    }
   }
 
   // ワンウェイゲート（破線の金属フラップ）
