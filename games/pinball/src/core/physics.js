@@ -285,6 +285,22 @@ export function stepPhysics(state, table, input, dt, cfg, rng, emitEvent) {
       ball.x += ball.vx * sdt;
       ball.y += ball.vy * sdt;
 
+      // 極端に弱い発射でプランジャーレーンを抜けきれず底へ戻った場合は再装填する
+      if (
+        ball.inPlunger &&
+        ball.launched &&
+        ball.y >= cfg.plunger.restY - 4 &&
+        ball.vy >= 0 &&
+        ball.x > cfg.table.plungerDividerX
+      ) {
+        ball.launched = false;
+        ball.x = cfg.plunger.x;
+        ball.y = cfg.plunger.restY;
+        ball.vx = 0;
+        ball.vy = 0;
+        continue;
+      }
+
       // プランジャーレーンを抜けたらフラグを落とす
       if (ball.inPlunger && ball.x < cfg.table.plungerDividerX - ball.r) {
         ball.inPlunger = false;

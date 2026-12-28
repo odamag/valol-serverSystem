@@ -13,7 +13,7 @@ test('プランジャー長押し→リリースでボールが上部アーチ�
   for (let i = 0; i < 48; i++) {
     engine.step(1 / 60, { plungerHeld: true });
   }
-  assert.ok(engine.getSnapshot().plungerCharge > 0.6);
+  assert.ok(engine.getSnapshot().plungerCharge > 0.55);
 
   // リリースして 3 秒進める
   for (let i = 0; i < 180; i++) {
@@ -100,4 +100,104 @@ test('ポーズ中は物理と時間が進まない', () => {
   assert.equal(engine.getSnapshot().playTimeSec, t0);
   engine.togglePause();
   assert.equal(engine.getSnapshot().phase, 'playing');
+});
+
+test('弱〜中パワー発射は上部リエントリまたはバンパーへ入り左端へ抜けない', () => {
+  for (const charge of [0.25, 0.45]) {
+    const events = [];
+    const engine = createPinballEngine({ seed: 100, onEvent: (e) => events.push(e) });
+    engine.startNewGame(100);
+    engine.step(1 / 60, { plungerManualCharge: charge });
+    engine.step(1 / 60, { plungerManualCharge: null });
+
+    let hitTopTarget = false;
+    let enteredFuelEarly = false;
+    for (let i = 0; i < 200; i++) {
+      engine.step(1 / 60, {});
+      if (
+        !hitTopTarget &&
+        events.some(
+          (e) =>
+            (e.type === 'rollover' && e.kind === 'reentry') ||
+            e.type === 'bumper' ||
+            e.type === 'hole_enter',
+        )
+      ) {
+        hitTopTarget = true;
+      }
+      if (!hitTopTarget && events.some((e) => e.type === 'rollover' && e.kind === 'fuel')) {
+        enteredFuelEarly = true;
+      }
+      if (hitTopTarget) break;
+    }
+    assert.ok(hitTopTarget, `charge=${charge} should hit reentry, bumper, or hole`);
+    assert.equal(enteredFuelEarly, false, `charge=${charge} should not fly straight into left fuel lane`);
+  }
+});
+
+test('フルパワー発射は左端ディフレクターで中央側へ弾き出され直落ちしない', () => {
+  const engine = createPinballEngine({ seed: 100 });
+  engine.startNewGame(100);
+  engine.step(1 / 60, { plungerManualCharge: 1.0 });
+  engine.step(1 / 60, { plungerManualCharge: null });
+
+  let passedDeflectorY = false;
+  let deflectedCenter = false;
+  let drainedWithoutDeflect = false;
+  for (let i = 0; i < 240; i++) {
+    engine.step(1 / 60, {});
+    const snap = engine.getSnapshot();
+    const b = snap.balls[0];
+    if (!b || snap.ballNumber > 1) {
+      if (!deflectedCenter) drainedWithoutDeflect = true;
+      break;
+    }
+    if (b.x < 100 && b.y >= 520) passedDeflectorY = true;
+    if (passedDeflectorY && b.x >= 95 && b.y < 850) {
+      deflectedCenter = true;
+      break;
+    }
+  }
+  assert.equal(drainedWithoutDeflect, false, 'full power shot must not drain straight down left outlane');
+  assert.ok(deflectedCenter, 'full power shot should bounce inward past x >= 95 via left deflector');
+});
+
+test('プランジャー長押しを続けるとゲージが1.0で折り返して往復する', () => {
+  const engine = createPinballEngine({ seed: 5 });
+  engine.startNewGame(5);
+
+  let maxCharge = 0;
+  for (let i = 0; i < 90; i++) {
+    engine.step(1 / 60, { plungerHeld: true });
+    maxCharge = Math.max(maxCharge, engine.getSnapshot().plungerCharge);
+  }
+  assert.equal(maxCharge, 1);
+
+  const afterPeak = engine.getSnapshot().plungerCharge;
+  assert.ok(afterPeak < 1, `expected charge to oscillate back down after peak, got ${afterPeak}`);
+
+  // さらに押し続けると下限で再び上向きへ折り返す
+  let minAfterPeak = afterPeak;
+  for (let i = 0; i < 120; i++) {
+    engine.step(1 / 60, { plungerHeld: true });
+    minAfterPeak = Math.min(minAfterPeak, engine.getSnapshot().plungerCharge);
+  }
+  assert.ok(minAfterPeak <= engine.config.plunger.minOscillateCharge + 0.02);
+  assert.ok(engine.getSnapshot().plungerCharge > minAfterPeak);
+});
+
+test('プランジャー内で失速して底へ戻ったボールは詰まらず再装填される', () => {
+  const engine = createPinballEngine({ seed: 11 });
+  engine.startNewGame(11);
+  const state = engine._getState();
+  state.balls[0].launched = true;
+  state.balls[0].x = 562;
+  state.balls[0].y = 890;
+  state.balls[0].vy = 200;
+
+  for (let i = 0; i < 10; i++) engine.step(1 / 60, {});
+  const snap = engine.getSnapshot();
+  assert.equal(snap.ballWaitingLaunch, true);
+  assert.equal(snap.balls[0].y, engine.config.plunger.restY);
+  assert.equal(snap.balls[0].vy, 0);
 });

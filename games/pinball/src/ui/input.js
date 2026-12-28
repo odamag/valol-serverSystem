@@ -1,12 +1,14 @@
 /**
- * キーボード + PointerEvent マルチタッチ + プランジャードラッグ入力コントローラー。
+ * キーボード + PointerEvent マルチタッチ + プランジャー長押し往復＆上下ドラッグ入力コントローラー。
  * - モーダル表示中はゲームキー処理をスキップして入力フォーム/ドラムへ譲る。
- * - タッチは pointerId ごとに追跡し、左右同時押しや pointercancel / blur に安全に対応する。
+ * - プランジャー（PULL ボタン・PC ボタン・キャンバス右端）は長押しで往復チャージ、
+ *   10px 以上の上下ドラッグで任意の強さに直接調整して離すと発射する。
  */
 
 export function createInputController({
   canvas,
   plungerZone,
+  desktopPlungerBtn,
   nudgeLeftBtn,
   nudgeRightBtn,
   onFirstGesture,
@@ -14,13 +16,17 @@ export function createInputController({
   onToggleMute,
   isModalOpen,
   isBallWaitingLaunch,
+  getPlungerCharge,
 }) {
   const keys = new Set();
   const touchLeftIds = new Set();
   const touchRightIds = new Set();
   let plungerPointerId = null;
+  let plungerPointerMode = null; // 'hold' | 'drag' | null
   let plungerStartY = 0;
+  let plungerDragBase = 0.25;
   let plungerDragCharge = null;
+  let plungerTrackEl = null;
   let btnNudgeLeft = false;
   let btnNudgeRight = false;
 
@@ -65,14 +71,61 @@ export function createInputController({
     keys.delete(e.code);
   }
 
+  function resetPlungerPointer() {
+    plungerPointerId = null;
+    plungerPointerMode = null;
+    plungerDragCharge = null;
+    plungerTrackEl = null;
+  }
+
   function releaseAll() {
     keys.clear();
     touchLeftIds.clear();
     touchRightIds.clear();
-    plungerPointerId = null;
-    plungerDragCharge = null;
+    resetPlungerPointer();
     btnNudgeLeft = false;
     btnNudgeRight = false;
+  }
+
+  function beginPlungerPointer(e, captureTarget, trackEl = null) {
+    e.preventDefault();
+    plungerPointerId = e.pointerId;
+    plungerPointerMode = 'hold';
+    plungerStartY = e.clientY;
+    plungerDragBase = Math.max(0.05, Math.min(1, getPlungerCharge?.() || 0.25));
+    plungerDragCharge = null;
+    plungerTrackEl = trackEl;
+    captureTarget?.setPointerCapture?.(e.pointerId);
+  }
+
+  function updatePlungerPointerMove(e) {
+    if (e.pointerId !== plungerPointerId) return;
+    e.preventDefault();
+    const deltaY = e.clientY - plungerStartY;
+    if (plungerPointerMode === 'hold' && Math.abs(deltaY) > 10) {
+      plungerPointerMode = 'drag';
+      if (!plungerTrackEl) {
+        plungerDragBase = Math.max(0.05, Math.min(1, getPlungerCharge?.() || plungerDragBase));
+        plungerStartY = e.clientY;
+      }
+    }
+    if (plungerPointerMode !== 'drag') return;
+
+    if (plungerTrackEl) {
+      const rect = plungerTrackEl.getBoundingClientRect();
+      const pad = 12;
+      const ratio = (e.clientY - (rect.top + pad)) / Math.max(24, rect.height - pad * 2);
+      plungerDragCharge = Math.max(0.05, Math.min(1, ratio));
+    } else {
+      const next = plungerDragBase + (e.clientY - plungerStartY) / 110;
+      plungerDragCharge = Math.max(0.05, Math.min(1, next));
+    }
+  }
+
+  function endPlungerPointer(e) {
+    if (e.pointerId === plungerPointerId) {
+      resetPlungerPointer();
+    }
   }
 
   function onCanvasPointerDown(e) {
@@ -83,12 +136,8 @@ export function createInputController({
     const relY = (e.clientY - rect.top) / (rect.height || 1);
 
     // ボール待機中に右端プランジャー付近をタップ/ドラッグした場合は発射操作に割り当てる
-    if (isBallWaitingLaunch() && relX > 0.84 && relY > 0.45) {
-      e.preventDefault();
-      plungerPointerId = e.pointerId;
-      plungerStartY = e.clientY;
-      plungerDragCharge = 0.12;
-      canvas.setPointerCapture?.(e.pointerId);
+    if (isBallWaitingLaunch() && relX > 0.78 && relY > 0.35) {
+      beginPlungerPointer(e, canvas, null);
       return;
     }
 
@@ -98,43 +147,31 @@ export function createInputController({
     canvas.setPointerCapture?.(e.pointerId);
   }
 
-  function onCanvasPointerMove(e) {
-    if (e.pointerId !== plungerPointerId) return;
-    e.preventDefault();
-    const deltaY = Math.max(0, e.clientY - plungerStartY);
-    plungerDragCharge = Math.max(0.12, Math.min(1, 0.12 + deltaY / 110));
-  }
-
   function onCanvasPointerUp(e) {
-    if (e.pointerId === plungerPointerId) {
-      plungerPointerId = null;
-      plungerDragCharge = null;
-    }
+    endPlungerPointer(e);
     touchLeftIds.delete(e.pointerId);
     touchRightIds.delete(e.pointerId);
   }
 
-  function onPlungerZoneDown(e) {
-    if (isModalOpen()) return;
-    e.preventDefault();
-    onFirstGesture?.();
-    plungerPointerId = e.pointerId;
-    plungerStartY = e.clientY;
-    plungerDragCharge = 0.2;
-    plungerZone.setPointerCapture?.(e.pointerId);
-  }
-
-  function onPlungerZoneMove(e) {
-    if (e.pointerId !== plungerPointerId) return;
-    e.preventDefault();
-    const deltaY = Math.max(0, e.clientY - plungerStartY);
-    plungerDragCharge = Math.max(0.2, Math.min(1, 0.2 + deltaY / 95));
-  }
-
-  function onPlungerZoneUp(e) {
-    if (e.pointerId !== plungerPointerId) return;
-    plungerPointerId = null;
-    plungerDragCharge = null;
+  function bindPlungerControl(el, isVerticalTrack) {
+    if (!el) return () => {};
+    const down = (e) => {
+      if (isModalOpen()) return;
+      onFirstGesture?.();
+      beginPlungerPointer(e, el, isVerticalTrack ? el : null);
+    };
+    const move = (e) => updatePlungerPointerMove(e);
+    const up = (e) => endPlungerPointer(e);
+    el.addEventListener('pointerdown', down, { passive: false });
+    el.addEventListener('pointermove', move, { passive: false });
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    return () => {
+      el.removeEventListener('pointerdown', down);
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+    };
   }
 
   function bindNudgeButton(btn, setFlag) {
@@ -162,17 +199,12 @@ export function createInputController({
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', releaseAll);
   canvas.addEventListener('pointerdown', onCanvasPointerDown, { passive: false });
-  canvas.addEventListener('pointermove', onCanvasPointerMove, { passive: false });
+  canvas.addEventListener('pointermove', updatePlungerPointerMove, { passive: false });
   canvas.addEventListener('pointerup', onCanvasPointerUp);
   canvas.addEventListener('pointercancel', onCanvasPointerUp);
 
-  if (plungerZone) {
-    plungerZone.addEventListener('pointerdown', onPlungerZoneDown, { passive: false });
-    plungerZone.addEventListener('pointermove', onPlungerZoneMove, { passive: false });
-    plungerZone.addEventListener('pointerup', onPlungerZoneUp);
-    plungerZone.addEventListener('pointercancel', onPlungerZoneUp);
-  }
-
+  const unbindZone = bindPlungerControl(plungerZone, true);
+  const unbindDesktopPlunger = bindPlungerControl(desktopPlungerBtn, false);
   const unbindNL = bindNudgeButton(nudgeLeftBtn, (v) => {
     btnNudgeLeft = v;
   });
@@ -188,11 +220,13 @@ export function createInputController({
   }
 
   function readInput() {
+    const pointerHold = plungerPointerId !== null && plungerPointerMode === 'hold';
+    const pointerDrag = plungerPointerId !== null && plungerPointerMode === 'drag';
     return {
       leftFlipper: hasAny(LEFT_CODES) || touchLeftIds.size > 0,
       rightFlipper: hasAny(RIGHT_CODES) || touchRightIds.size > 0,
-      plungerHeld: hasAny(PLUNGER_CODES),
-      plungerManualCharge: plungerPointerId !== null ? plungerDragCharge : null,
+      plungerHeld: hasAny(PLUNGER_CODES) || pointerHold,
+      plungerManualCharge: pointerDrag ? plungerDragCharge : null,
       nudgeLeft: hasAny(NUDGE_LEFT_CODES) || btnNudgeLeft,
       nudgeRight: hasAny(NUDGE_RIGHT_CODES) || btnNudgeRight,
       nudgeUp: hasAny(NUDGE_UP_CODES),
@@ -204,15 +238,11 @@ export function createInputController({
     window.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('blur', releaseAll);
     canvas.removeEventListener('pointerdown', onCanvasPointerDown);
-    canvas.removeEventListener('pointermove', onCanvasPointerMove);
+    canvas.removeEventListener('pointermove', updatePlungerPointerMove);
     canvas.removeEventListener('pointerup', onCanvasPointerUp);
     canvas.removeEventListener('pointercancel', onCanvasPointerUp);
-    if (plungerZone) {
-      plungerZone.removeEventListener('pointerdown', onPlungerZoneDown);
-      plungerZone.removeEventListener('pointermove', onPlungerZoneMove);
-      plungerZone.removeEventListener('pointerup', onPlungerZoneUp);
-      plungerZone.removeEventListener('pointercancel', onPlungerZoneUp);
-    }
+    unbindZone();
+    unbindDesktopPlunger();
     unbindNL();
     unbindNR();
   }
